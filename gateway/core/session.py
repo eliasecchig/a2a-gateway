@@ -20,7 +20,16 @@ import logging
 import time
 from dataclasses import dataclass, field
 
+from gateway.core.types import InboundMessage
+
 logger = logging.getLogger(__name__)
+
+
+def session_key_for(msg: InboundMessage) -> str:
+    base = f"{msg.channel}:{msg.conversation_id or msg.sender_id}"
+    if msg.thread_id:
+        return f"{base}:{msg.thread_id}"
+    return base
 
 
 @dataclass(slots=True)

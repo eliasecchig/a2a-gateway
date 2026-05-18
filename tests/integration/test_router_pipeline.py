@@ -180,6 +180,39 @@ class TestRouterPipeline:
         await client.close()
 
     @respx.mock
+    async def test_threads_in_same_channel_isolated(self):
+        route = respx.post(A2A_URL).mock(
+            side_effect=[
+                Response(200, json=_a2a_result(context_id="ctx-A", task_id="t-A1")),
+                Response(200, json=_a2a_result(context_id="ctx-B", task_id="t-B1")),
+                Response(200, json=_a2a_result(context_id="ctx-A", task_id="t-A2")),
+            ]
+        )
+        client = A2AClient(A2A_URL)
+        router = Router(client, backoff_config=BackoffConfig(max_retries=0))
+        adapter = MockAdapter()
+        router.register(adapter)
+
+        await router._handle_inner(
+            _msg(channel="test", conversation_id="C1", thread_id="T-A", text="a1")
+        )
+        await router._handle_inner(
+            _msg(channel="test", conversation_id="C1", thread_id="T-B", text="b1")
+        )
+        await router._handle_inner(
+            _msg(channel="test", conversation_id="C1", thread_id="T-A", text="a2")
+        )
+
+        first_a = json.loads(route.calls[0].request.content)
+        first_b = json.loads(route.calls[1].request.content)
+        followup_a = json.loads(route.calls[2].request.content)
+
+        assert "contextId" not in first_a["params"]["message"]
+        assert "contextId" not in first_b["params"]["message"]
+        assert followup_a["params"]["message"]["contextId"] == "ctx-A"
+        await client.close()
+
+    @respx.mock
     async def test_a2a_error_sends_error_reply(self):
         respx.post(A2A_URL).mock(return_value=Response(500, text="server error"))
         client = A2AClient(A2A_URL)

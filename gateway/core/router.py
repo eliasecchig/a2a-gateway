@@ -33,7 +33,7 @@ from gateway.core.rate_limit import (
     RateLimiter,
     RetryWithBackoff,
 )
-from gateway.core.session import SessionState, SessionStore
+from gateway.core.session import SessionState, SessionStore, session_key_for
 from gateway.core.types import InboundMessage, OutboundMessage
 from gateway.core.typing_indicator import TypingIndicator
 
@@ -172,7 +172,7 @@ class Router:
         if self._policy and not self._policy.should_process(msg):
             return
 
-        session_key = f"{msg.channel}:{msg.conversation_id or msg.sender_id}"
+        session_key = session_key_for(msg)
         session = self._session_store.get(session_key)
         text = self._context_injector.inject(msg.text, msg.channel, session)
         base_ch = self._base_channel(msg.channel)

@@ -16,7 +16,46 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-from gateway.core.session import SessionStore
+from gateway.core.session import SessionStore, session_key_for
+from gateway.core.types import InboundMessage
+
+
+def _msg(**overrides) -> InboundMessage:
+    base = {
+        "channel": "slack",
+        "sender_id": "U1",
+        "sender_name": "alice",
+        "text": "hi",
+    }
+    base.update(overrides)
+    return InboundMessage(**base)
+
+
+class TestSessionKeyFor:
+    def test_dm_uses_sender_when_no_conversation(self):
+        assert session_key_for(_msg(channel="slack", sender_id="U1")) == "slack:U1"
+
+    def test_uses_conversation_when_present(self):
+        assert (
+            session_key_for(_msg(conversation_id="C123", sender_id="U1")) == "slack:C123"
+        )
+
+    def test_thread_appended_when_present(self):
+        assert (
+            session_key_for(_msg(conversation_id="C123", thread_id="T999"))
+            == "slack:C123:T999"
+        )
+
+    def test_thread_appended_to_dm_fallback(self):
+        assert session_key_for(_msg(sender_id="U1", thread_id="T999")) == "slack:U1:T999"
+
+    def test_multi_account_channel_preserved(self):
+        assert (
+            session_key_for(
+                _msg(channel="slack:ws_a", conversation_id="C1", thread_id="T1")
+            )
+            == "slack:ws_a:C1:T1"
+        )
 
 
 class TestSessionStore:

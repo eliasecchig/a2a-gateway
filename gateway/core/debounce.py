@@ -19,6 +19,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
+from gateway.core.session import session_key_for
 from gateway.core.types import InboundMessage
 
 logger = logging.getLogger(__name__)
@@ -54,11 +55,8 @@ class Debouncer:
             self._loop = asyncio.get_running_loop()
         return self._loop
 
-    def _key(self, msg: InboundMessage) -> str:
-        return f"{msg.channel}:{msg.conversation_id or msg.sender_id}"
-
     async def submit(self, msg: InboundMessage) -> None:
-        key = self._key(msg)
+        key = session_key_for(msg)
         buf = self._buffers.get(key)
 
         if buf is None:
