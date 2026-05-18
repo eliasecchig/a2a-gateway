@@ -14,10 +14,9 @@
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
 import logging
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 
 from gateway.core.types import InboundMessage
@@ -39,23 +38,22 @@ class SessionState:
 
 
 class SessionStore:
-    def __init__(self, idle_timeout_minutes: float | None = None) -> None:
-        self._sessions: dict[str, SessionState] = {}
-        self._idle_timeout: float | None = None
-        if idle_timeout_minutes is not None:
-            self._idle_timeout = idle_timeout_minutes * 60.0
-        self._sweep_task: asyncio.Task | None = None
+    def __init__(self, max_entries: int = 10_000) -> None:
+        self._sessions: OrderedDict[str, SessionState] = OrderedDict()
+        self._max_entries = max_entries
 
     def get(self, key: str) -> SessionState:
-        if key not in self._sessions:
-            self._sessions[key] = SessionState()
-        return self._sessions[key]
+        if key in self._sessions:
+            self._sessions.move_to_end(key)
+            return self._sessions[key]
+        if len(self._sessions) >= self._max_entries:
+            evicted_key, _ = self._sessions.popitem(last=False)
+            logger.debug("session evicted (LRU): %s", evicted_key)
+        session = SessionState()
+        self._sessions[key] = session
+        return session
 
-    def update(
-        self,
-        key: str,
-        context_id: str | None,
-    ) -> None:
+    def update(self, key: str, context_id: str | None) -> None:
         session = self.get(key)
         session.context_id = context_id
         session.last_activity = time.monotonic()
@@ -63,6 +61,7 @@ class SessionStore:
     def touch(self, key: str) -> None:
         session = self._sessions.get(key)
         if session:
+            self._sessions.move_to_end(key)
             session.last_activity = time.monotonic()
 
     def remove(self, key: str) -> None:
@@ -71,34 +70,3 @@ class SessionStore:
     @property
     def active_count(self) -> int:
         return len(self._sessions)
-
-    def start_sweep(self) -> None:
-        if self._idle_timeout is not None and self._sweep_task is None:
-            self._sweep_task = asyncio.create_task(
-                self._sweep_loop(), name="session-sweep"
-            )
-
-    async def stop_sweep(self) -> None:
-        if self._sweep_task is not None:
-            self._sweep_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._sweep_task
-            self._sweep_task = None
-
-    async def _sweep_loop(self) -> None:
-        while True:
-            await asyncio.sleep(60.0)
-            self._sweep()
-
-    def _sweep(self) -> None:
-        if self._idle_timeout is None:
-            return
-        now = time.monotonic()
-        expired = [
-            key
-            for key, session in self._sessions.items()
-            if now - session.last_activity > self._idle_timeout
-        ]
-        for key in expired:
-            logger.info("session expired: %s", key)
-            del self._sessions[key]

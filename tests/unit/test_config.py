@@ -173,7 +173,6 @@ class TestLoadConfig:
             "debounce": {"enabled": False},
             "rate_limiting": {"enabled": False},
             "health": {"enabled": False},
-            "session": {"enabled": False},
             "concurrency": {"enabled": False},
             "streaming": {"enabled": False},
         }
@@ -184,7 +183,6 @@ class TestLoadConfig:
         assert cfg.debounce.enabled is False
         assert cfg.rate_limiting.enabled is False
         assert cfg.health.enabled is False
-        assert cfg.session.enabled is False
         assert cfg.concurrency.enabled is False
         assert cfg.streaming.enabled is False
 

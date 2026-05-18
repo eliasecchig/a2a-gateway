@@ -146,7 +146,7 @@ These features run out of the box with sensible defaults. No config needed, but 
 | **Streaming** | enabled, 500ms update interval | Edits messages in-place as tokens arrive (if agent supports it) |
 | **Health endpoints** | 5 min stale timeout | `/live`, `/ready`, `/health` for k8s probes |
 | **Outbound push** | always on | [`POST /push`](push-api.md) — A2A JSON-RPC endpoint that delivers messages through any channel without an inbound trigger |
-| **Session management** | 30 min idle timeout | Tracks conversation context, cleans up idle sessions |
+| **Session management** | LRU cap, default 10,000 entries | Tracks conversation context; evicts least-recently-used when capacity is reached |
 | **Concurrency limits** | 5 per conversation | Prevents a single conversation from overloading the agent |
 | **Capability discovery** | always on | Fetches the agent card on startup, adapts automatically |
 | **Interactive elements** | always on | Buttons, selects, cards with per-channel rendering (Block Kit on Slack, text fallback elsewhere) |
@@ -201,8 +201,7 @@ health:
   stale_timeout_seconds: 600
 
 session:
-  enabled: true
-  idle_timeout_minutes: 60
+  max_entries: 10000
 
 concurrency:
   enabled: true

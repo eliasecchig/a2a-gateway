@@ -53,7 +53,7 @@ class Router:
         backoff_config: BackoffConfig | None = None,
         backoff_overrides: dict[str, BackoffConfig] | None = None,
         health_monitor: HealthMonitor | None = None,
-        session_idle_timeout_minutes: float | None = None,
+        session_max_entries: int = 10_000,
         concurrency_limiter: ConcurrencyLimiter | None = None,
         typing_indicator: TypingIndicator | None = None,
         ack_config: dict[str, dict] | None = None,
@@ -62,7 +62,7 @@ class Router:
     ) -> None:
         self.a2a = a2a_client
         self.channels: dict[str, ChannelAdapter] = {}
-        self._session_store = SessionStore(session_idle_timeout_minutes)
+        self._session_store = SessionStore(max_entries=session_max_entries)
         self._account_features: dict[str, dict[str, bool]] = {}
         self._health = health_monitor
         self._concurrency = concurrency_limiter
@@ -145,7 +145,6 @@ class Router:
             self._agent_capabilities.streaming,
         )
 
-        self._session_store.start_sweep()
         for adapter in self.channels.values():
             await adapter.start()
             if self._health:
@@ -155,7 +154,6 @@ class Router:
         return self._capability_discovery.get_cached()
 
     async def stop_all(self) -> None:
-        await self._session_store.stop_sweep()
         if self._debouncer:
             await self._debouncer.close()
         for adapter in self.channels.values():

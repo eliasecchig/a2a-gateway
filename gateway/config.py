@@ -180,8 +180,7 @@ class ConcurrencyConfig:
 
 @dataclass
 class SessionConfig:
-    enabled: bool = True
-    idle_timeout_minutes: float = 30.0
+    max_entries: int = 10_000
 
 
 @dataclass

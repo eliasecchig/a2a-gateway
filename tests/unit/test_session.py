@@ -117,40 +117,26 @@ class TestSessionStore:
         store = SessionStore()
         store.remove("nonexistent")
 
-    def test_sweep_removes_expired(self):
-        store = SessionStore(idle_timeout_minutes=5)
-        s1 = store.get("key1")
-        s2 = store.get("key2")
-        s1.last_activity = 1000
-        s2.last_activity = 1000
-        with patch("gateway.core.session.time.monotonic", return_value=1301):
-            store._sweep()
-        assert store.active_count == 0
+    def test_lru_evicts_oldest_when_cap_reached(self):
+        store = SessionStore(max_entries=3)
+        store.update("a", "ctx-a")
+        store.update("b", "ctx-b")
+        store.update("c", "ctx-c")
+        store.update("d", "ctx-d")  # should evict 'a'
+        assert store.active_count == 3
+        assert "a" not in store._sessions
+        assert {"b", "c", "d"} == set(store._sessions.keys())
 
-    def test_sweep_preserves_active(self):
-        store = SessionStore(idle_timeout_minutes=5)
-        s = store.get("key1")
-        s.last_activity = 1000
-        with patch("gateway.core.session.time.monotonic", return_value=1100):
-            store._sweep()
-        assert store.active_count == 1
+    def test_get_promotes_to_most_recent(self):
+        store = SessionStore(max_entries=3)
+        store.update("a", "ctx-a")
+        store.update("b", "ctx-b")
+        store.update("c", "ctx-c")
+        _ = store.get("a")  # touch 'a' → becomes MRU
+        store.update("d", "ctx-d")  # should now evict 'b', not 'a'
+        assert "a" in store._sessions
+        assert "b" not in store._sessions
 
-    def test_sweep_mixed(self):
-        store = SessionStore(idle_timeout_minutes=5)
-        old = store.get("old")
-        old.last_activity = 1000
-        new = store.get("new")
-        new.last_activity = 1200
-        with patch("gateway.core.session.time.monotonic", return_value=1400):
-            store._sweep()
-        assert store.active_count == 1
-
-    def test_no_timeout_no_sweep(self):
+    def test_default_cap_is_ten_thousand(self):
         store = SessionStore()
-        store.get("key1")
-        store._sweep()
-        assert store.active_count == 1
-
-    async def test_stop_sweep_without_start(self):
-        store = SessionStore()
-        await store.stop_sweep()
+        assert store._max_entries == 10_000

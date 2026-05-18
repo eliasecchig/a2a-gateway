@@ -73,9 +73,7 @@ def create_app(
         backoff_config=backoff,
         backoff_overrides=backoff_overrides,
         health_monitor=health,
-        session_idle_timeout_minutes=(
-            config.session.idle_timeout_minutes if config.session.enabled else None
-        ),
+        session_max_entries=config.session.max_entries,
         concurrency_limiter=concurrency,
         typing_indicator=typing,
         ack_config=ack_cfg,

@@ -13,7 +13,6 @@ from gateway.config import (
     GoogleChatAccountConfig,
     HealthConfig,
     RateLimitingConfig,
-    SessionConfig,
     StreamingConfig,
     WhatsAppAccountConfig,
 )
@@ -191,7 +190,6 @@ class TestServer:
             debounce=DebounceConfig(enabled=False),
             rate_limiting=RateLimitingConfig(enabled=False),
             health=HealthConfig(enabled=False),
-            session=SessionConfig(enabled=False),
             concurrency=ConcurrencyConfig(enabled=False),
             streaming=StreamingConfig(enabled=False),
         )
