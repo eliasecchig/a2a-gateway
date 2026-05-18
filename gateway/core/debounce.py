@@ -97,7 +97,15 @@ class Debouncer:
             buf.timer.cancel()
 
         first = buf.messages[0]
-        coalesced_text = "\n".join(m.text for m in buf.messages)
+        distinct_senders = {m.sender_id for m in buf.messages}
+        if len(distinct_senders) > 1:
+            parts = []
+            for m in buf.messages:
+                name = (m.sender_name or m.sender_id or "unknown").replace("\n", " ")
+                parts.append(f"{name}: {m.text}")
+            coalesced_text = "\n".join(parts)
+        else:
+            coalesced_text = "\n".join(m.text for m in buf.messages)
 
         all_attachments = []
         for m in buf.messages:

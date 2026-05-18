@@ -132,3 +132,66 @@ class TestDebouncer:
         await debouncer.submit(_msg("b", is_mention=True))
         await asyncio.sleep(0.2)
         assert flushed[0].is_mention is True
+
+    async def test_multi_sender_messages_are_prefixed_with_sender_name(self):
+        received: list[InboundMessage] = []
+
+        async def cb(msg):
+            received.append(msg)
+
+        deb = Debouncer(DebounceConfig(window_ms=10, max_messages=10), cb)
+        base = {
+            "channel": "slack",
+            "conversation_id": "C1",
+            "thread_id": None,
+            "is_group": True,
+        }
+        await deb.submit(
+            InboundMessage(sender_id="U1", sender_name="alice", text="hello", **base)
+        )
+        await deb.submit(
+            InboundMessage(sender_id="U2", sender_name="bob", text="world", **base)
+        )
+        await deb.close()
+
+        assert len(received) == 1
+        assert received[0].text == "alice: hello\nbob: world"
+
+    async def test_single_sender_messages_not_prefixed(self):
+        received: list[InboundMessage] = []
+
+        async def cb(msg):
+            received.append(msg)
+
+        deb = Debouncer(DebounceConfig(window_ms=10, max_messages=10), cb)
+        base = {
+            "channel": "slack",
+            "conversation_id": "C1",
+            "sender_id": "U1",
+            "sender_name": "alice",
+        }
+        await deb.submit(InboundMessage(text="hi", **base))
+        await deb.submit(InboundMessage(text="there", **base))
+        await deb.close()
+
+        assert len(received) == 1
+        assert received[0].text == "hi\nthere"
+
+    async def test_discriminator_is_sender_id_not_sender_name(self):
+        received: list[InboundMessage] = []
+
+        async def cb(msg):
+            received.append(msg)
+
+        deb = Debouncer(DebounceConfig(window_ms=10, max_messages=10), cb)
+        base = {"channel": "slack", "conversation_id": "C1"}
+        await deb.submit(
+            InboundMessage(sender_id="U1", sender_name="alice", text="first", **base)
+        )
+        await deb.submit(
+            InboundMessage(sender_id="U2", sender_name="alice", text="second", **base)
+        )
+        await deb.close()
+
+        assert len(received) == 1
+        assert received[0].text == "alice: first\nalice: second"
