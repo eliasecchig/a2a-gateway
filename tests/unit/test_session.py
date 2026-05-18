@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import pytest
+
 from gateway.core.session import SessionStore, session_key_for
 from gateway.core.types import InboundMessage
 
@@ -140,3 +142,9 @@ class TestSessionStore:
     def test_default_cap_is_ten_thousand(self):
         store = SessionStore()
         assert store._max_entries == 10_000
+
+    def test_max_entries_below_one_rejected(self):
+        with pytest.raises(ValueError):
+            SessionStore(max_entries=0)
+        with pytest.raises(ValueError):
+            SessionStore(max_entries=-1)

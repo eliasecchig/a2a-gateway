@@ -50,6 +50,8 @@ class SessionState:
 
 class SessionStore:
     def __init__(self, max_entries: int = 10_000) -> None:
+        if max_entries < 1:
+            raise ValueError(f"SessionStore max_entries must be >= 1 (got {max_entries})")
         self._sessions: OrderedDict[str, SessionState] = OrderedDict()
         self._max_entries = max_entries
 
