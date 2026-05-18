@@ -37,6 +37,7 @@ from a2a.types import (
     Role,
 )
 
+from gateway.core.session import session_key_from_parts
 from gateway.core.types import OutboundMessage
 
 if TYPE_CHECKING:
@@ -52,6 +53,7 @@ CHANNEL_KEY = "gateway/channel"
 RECIPIENT_KEY = "gateway/recipient_id"
 THREAD_KEY = "gateway/thread_id"
 CONVERSATION_KEY = "gateway/conversation_id"
+CONTEXT_ID_KEY = "gateway/context_id"
 
 
 class PushRoutingError(Exception):
@@ -92,6 +94,7 @@ class GatewayPushExecutor(AgentExecutor):
         recipient_id = _require_string(metadata, RECIPIENT_KEY)
         thread_id = _optional_string(metadata, THREAD_KEY)
         conversation_id = _optional_string(metadata, CONVERSATION_KEY)
+        context_id = _optional_string(metadata, CONTEXT_ID_KEY)
         text = get_message_text(message)
         if not text:
             raise PushRoutingError("message has no text parts")
@@ -110,6 +113,14 @@ class GatewayPushExecutor(AgentExecutor):
             thread_id=thread_id,
             conversation_id=conversation_id,
         )
+        if context_id:
+            key = session_key_from_parts(
+                channel=channel,
+                conversation_id=conversation_id,
+                sender_id=recipient_id,
+                thread_id=thread_id,
+            )
+            self._router._session_store.update(key, context_id)
         try:
             message_id = await adapter.send(outbound)
         except (OSError, httpx.HTTPError, RuntimeError, ValueError) as exc:
@@ -141,7 +152,8 @@ def build_push_agent_card(
                 f"Deliver a message through the {name!r} channel adapter. "
                 f"Set message.metadata[{CHANNEL_KEY!r}] to {name!r} and "
                 f"message.metadata[{RECIPIENT_KEY!r}] to the platform "
-                "user/chat ID."
+                f"user/chat ID. Optionally set message.metadata[{CONTEXT_ID_KEY!r}] "
+                "to bind subsequent inbound replies to the same A2A context."
             ),
             tags=["push", "outbound", name],
         )

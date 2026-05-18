@@ -24,11 +24,22 @@ from gateway.core.types import InboundMessage
 logger = logging.getLogger(__name__)
 
 
-def session_key_for(msg: InboundMessage) -> str:
-    base = f"{msg.channel}:{msg.conversation_id or msg.sender_id}"
-    if msg.thread_id:
-        return f"{base}:{msg.thread_id}"
+def session_key_from_parts(
+    channel: str,
+    conversation_id: str | None,
+    sender_id: str,
+    thread_id: str | None = None,
+) -> str:
+    base = f"{channel}:{conversation_id or sender_id}"
+    if thread_id:
+        return f"{base}:{thread_id}"
     return base
+
+
+def session_key_for(msg: InboundMessage) -> str:
+    return session_key_from_parts(
+        msg.channel, msg.conversation_id, msg.sender_id, msg.thread_id
+    )
 
 
 @dataclass(slots=True)

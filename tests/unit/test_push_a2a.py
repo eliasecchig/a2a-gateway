@@ -12,6 +12,7 @@ from a2a.types import Message, Part, Role
 from gateway.core.a2a_client import A2AClient
 from gateway.core.push_a2a import (
     CHANNEL_KEY,
+    CONTEXT_ID_KEY,
     CONVERSATION_KEY,
     PUSH_PATH,
     RECIPIENT_KEY,
@@ -174,6 +175,106 @@ class TestGatewayPushExecutor:
 
         with pytest.raises(PushRoutingError, match="thread_id"):
             await executor.execute(_make_context(message), queue)
+
+    async def test_executor_writes_context_id_to_session(self):
+        adapter = MockAdapter(channel_name="test")
+        router = _make_router(adapter)
+        executor = GatewayPushExecutor(router)
+        message = _make_inbound_message(
+            "hello",
+            **{
+                CHANNEL_KEY: "test",
+                RECIPIENT_KEY: "U1",
+                CONVERSATION_KEY: "C1",
+                CONTEXT_ID_KEY: "ctx-from-agent",
+            },
+        )
+        queue = AsyncMock()
+        await executor.execute(_make_context(message), queue)
+
+        session = router._session_store.get("test:C1")
+        assert session.context_id == "ctx-from-agent"
+
+    async def test_executor_without_context_id_leaves_session_fresh(self):
+        adapter = MockAdapter(channel_name="test")
+        router = _make_router(adapter)
+        executor = GatewayPushExecutor(router)
+        message = _make_inbound_message(
+            "hi",
+            **{
+                CHANNEL_KEY: "test",
+                RECIPIENT_KEY: "U1",
+                CONVERSATION_KEY: "C1",
+            },
+        )
+        queue = AsyncMock()
+        await executor.execute(_make_context(message), queue)
+
+        session = router._session_store.get("test:C1")
+        assert session.context_id is None
+
+    async def test_executor_writes_context_id_with_thread_in_session_key(self):
+        adapter = MockAdapter(channel_name="test")
+        router = _make_router(adapter)
+        executor = GatewayPushExecutor(router)
+        message = _make_inbound_message(
+            "hello",
+            **{
+                CHANNEL_KEY: "test",
+                RECIPIENT_KEY: "U1",
+                CONVERSATION_KEY: "C1",
+                THREAD_KEY: "T9",
+                CONTEXT_ID_KEY: "ctx-thread",
+            },
+        )
+        queue = AsyncMock()
+        await executor.execute(_make_context(message), queue)
+
+        threaded = router._session_store.get("test:C1:T9")
+        parent = router._session_store.get("test:C1")
+        assert threaded.context_id == "ctx-thread"
+        assert parent.context_id is None
+
+    async def test_executor_writes_context_id_keyed_by_recipient_when_no_conversation(
+        self,
+    ):
+        adapter = MockAdapter(channel_name="test")
+        router = _make_router(adapter)
+        executor = GatewayPushExecutor(router)
+        message = _make_inbound_message(
+            "hello",
+            **{
+                CHANNEL_KEY: "test",
+                RECIPIENT_KEY: "U1",
+                CONTEXT_ID_KEY: "ctx-dm",
+            },
+        )
+        queue = AsyncMock()
+        await executor.execute(_make_context(message), queue)
+
+        session = router._session_store.get("test:U1")
+        assert session.context_id == "ctx-dm"
+
+    async def test_executor_writes_context_id_even_when_adapter_send_fails(self):
+        adapter = MockAdapter(channel_name="test")
+        adapter.send = AsyncMock(side_effect=OSError("network down"))
+        router = _make_router(adapter)
+        executor = GatewayPushExecutor(router)
+        message = _make_inbound_message(
+            "hello",
+            **{
+                CHANNEL_KEY: "test",
+                RECIPIENT_KEY: "U1",
+                CONVERSATION_KEY: "C1",
+                CONTEXT_ID_KEY: "ctx-persist",
+            },
+        )
+        queue = AsyncMock()
+        with pytest.raises(PushRoutingError):
+            await executor.execute(_make_context(message), queue)
+
+        session = router._session_store.get("test:C1")
+        assert session.context_id == "ctx-persist"
 
 
 class TestBuildPushAgentCard:
