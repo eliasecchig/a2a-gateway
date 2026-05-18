@@ -23,7 +23,8 @@ curl -X POST https://your-gateway/push \
           "gateway/channel": "slack",
           "gateway/recipient_id": "U12345ABC",
           "gateway/thread_id": "1234567890.123456",
-          "gateway/conversation_id": "C12345ABC"
+          "gateway/conversation_id": "C12345ABC",
+          "gateway/context_id": "ctx-xyz"
         }
       }
     }
@@ -36,6 +37,9 @@ curl -X POST https://your-gateway/push \
 | `gateway/recipient_id` | yes | Platform user/chat ID (Slack: `U12345`, WhatsApp: phone number, Telegram: chat ID) |
 | `gateway/thread_id` | no | Reply in a specific thread |
 | `gateway/conversation_id` | no | Channel/group/space ID for context (Slack: `C12345`, Telegram: group chat ID) |
+| `gateway/context_id` | no | Bind subsequent inbound replies on this conversation to this A2A context. Use when the agent has prior conversation state it wants to resume on the user's reply. |
+
+When `gateway/context_id` is set, the gateway records it against the conversation identified by `gateway/channel` + `gateway/recipient_id` (plus `gateway/thread_id` when present). The next inbound message the user sends on that conversation is forwarded to the A2A server with the same `contextId`, so the agent picks up where it left off.
 
 Message body comes from concatenated text parts of `params.message.parts`. The `A2A-Version: 1.0` request header is required.
 
