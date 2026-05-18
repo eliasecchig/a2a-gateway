@@ -49,7 +49,6 @@ def _msg(channel: str = "test", text: str = "hi", **kw) -> InboundMessage:
         "sender_id": "u1",
         "sender_name": "Alice",
         "text": text,
-        "thread_id": "t1",
         "conversation_id": "conv1",
     }
     defaults.update(kw)
@@ -68,7 +67,7 @@ class TestRouterPipeline:
         adapter = MockAdapter()
         router.register(adapter)
 
-        await router._handle_inner(_msg())
+        await router._handle_inner(_msg(thread_id="t1"))
 
         assert len(adapter.sent) == 1
         assert adapter.sent[0].text == "hello back"
