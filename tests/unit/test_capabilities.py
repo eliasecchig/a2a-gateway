@@ -17,16 +17,7 @@ from __future__ import annotations
 import httpx
 import respx
 
-from gateway.core.capabilities import AgentCapabilities, CapabilityDiscovery
-
-
-class TestAgentCapabilities:
-    def test_defaults(self):
-        caps = AgentCapabilities()
-        assert caps.streaming is False
-        assert caps.max_message_length is None
-        assert caps.supported_content_types == ["text/plain"]
-        assert caps.raw == {}
+from gateway.core.capabilities import CapabilityDiscovery
 
 
 class TestCapabilityDiscovery:

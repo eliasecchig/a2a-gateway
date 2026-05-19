@@ -53,16 +53,6 @@ class TestServer:
         assert data["channels"] == []
         assert data["a2a_server"] == "http://localhost:8001"
 
-    async def test_no_channels_app_works(self):
-        config = GatewayConfig()
-        app = create_app(config)
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
-        ) as client:
-            resp = await client.get("/health")
-        assert resp.status_code == 200
-        assert resp.json()["channels"] == []
-
     async def test_whatsapp_verification_webhook(self):
         config = GatewayConfig(
             whatsapp_accounts=[

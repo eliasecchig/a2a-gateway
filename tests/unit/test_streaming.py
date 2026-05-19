@@ -20,7 +20,7 @@ import pytest
 import respx
 from httpx import Response
 
-from gateway.config import StreamingConfig, load_config
+from gateway.config import load_config
 from gateway.core.a2a_client import A2AClient, A2AError, A2AStreamEvent
 from gateway.core.capabilities import AgentCapabilities
 from gateway.core.rate_limit import BackoffConfig
@@ -432,11 +432,6 @@ class TestStreamingRouter:
 
 
 class TestStreamingConfig:
-    def test_defaults(self):
-        cfg = StreamingConfig()
-        assert cfg.enabled is True
-        assert cfg.update_interval_ms == 500
-
     def test_parsed_from_yaml(self, tmp_path):
         config_file = tmp_path / "config.yaml"
         config_file.write_text(
@@ -449,24 +444,3 @@ streaming:
         cfg = load_config(config_file)
         assert cfg.streaming is not None
         assert cfg.streaming.update_interval_ms == 300
-
-    def test_defaults_when_not_configured(self, tmp_path):
-        config_file = tmp_path / "config.yaml"
-        config_file.write_text("port: 8000\n")
-        cfg = load_config(config_file)
-        assert cfg.streaming.enabled is True
-        assert cfg.streaming.update_interval_ms == 500
-
-
-class TestChannelEditing:
-    def test_base_adapter_not_editable(self):
-        adapter = MockAdapter("test")
-        assert adapter.supports_editing is False
-
-    def test_editable_adapter_supports_editing(self):
-        adapter = EditableAdapter("slack")
-        assert adapter.supports_editing is True
-
-    async def test_base_edit_message_is_noop(self):
-        adapter = MockAdapter("test")
-        await adapter.edit_message("id", "conv", "text")

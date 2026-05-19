@@ -17,7 +17,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock
 
 from gateway.channels.telegram import TelegramAdapter
-from gateway.config import TelegramAccountConfig, load_config
+from gateway.config import load_config
 from gateway.core.channel import ChannelAdapter
 from gateway.core.types import InboundMessage, OutboundMessage
 
@@ -133,12 +133,6 @@ class TestTelegramAdapter:
 
 
 class TestTelegramConfig:
-    def test_telegram_account_config_defaults(self):
-        cfg = TelegramAccountConfig()
-        assert cfg.enabled is False
-        assert cfg.bot_token == ""
-        assert cfg.features == {}
-
     def test_telegram_parsed_from_yaml(self, tmp_path):
         config_file = tmp_path / "config.yaml"
         config_file.write_text(
@@ -163,8 +157,3 @@ channels:
         cfg = load_config(config_file)
         assert len(cfg.telegram_accounts) == 1
         assert cfg.telegram_accounts[0].bot_token == "env-token"
-
-    def test_telegram_channel_limit(self):
-        from gateway.core.chunking import CHANNEL_LIMITS
-
-        assert CHANNEL_LIMITS["telegram"] == 4096

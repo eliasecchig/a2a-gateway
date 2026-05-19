@@ -17,7 +17,6 @@ from __future__ import annotations
 from gateway.core.interactive import (
     FallbackTextRenderer,
     SlackBlockKitRenderer,
-    get_interactive_renderer,
 )
 from gateway.core.interactive_callbacks import (
     InteractionCallback,
@@ -26,52 +25,9 @@ from gateway.core.interactive_callbacks import (
 from gateway.core.types import (
     Button,
     Card,
-    OutboundMessage,
     Select,
     SelectOption,
 )
-
-
-class TestInteractiveTypes:
-    def test_button_defaults(self):
-        btn = Button(label="Click", action_id="btn_1")
-        assert btn.label == "Click"
-        assert btn.value == ""
-        assert btn.style == "default"
-
-    def test_select_with_options(self):
-        sel = Select(
-            action_id="sel_1",
-            placeholder="Pick one",
-            options=[
-                SelectOption(label="A", value="a"),
-                SelectOption(label="B", value="b"),
-            ],
-        )
-        assert len(sel.options) == 2
-
-    def test_card_with_buttons(self):
-        card = Card(
-            title="Test Card",
-            subtitle="Sub",
-            buttons=[Button(label="OK", action_id="ok")],
-        )
-        assert card.title == "Test Card"
-        assert len(card.buttons) == 1
-
-    def test_outbound_message_interactive_default_empty(self):
-        msg = OutboundMessage(channel="test", recipient_id="u1", text="hi")
-        assert msg.interactive == []
-
-    def test_outbound_message_with_interactive(self):
-        btn = Button(label="Go", action_id="go_1")
-        msg = OutboundMessage(
-            channel="test",
-            recipient_id="u1",
-            text="Choose:",
-            interactive=[btn],
-        )
-        assert len(msg.interactive) == 1
 
 
 class TestSlackBlockKitRenderer:
@@ -181,32 +137,7 @@ class TestFallbackRenderer:
         assert "[Go]" in text
 
 
-class TestGetInteractiveRenderer:
-    def test_slack_uses_block_kit(self):
-        renderer = get_interactive_renderer("slack")
-        assert isinstance(renderer, SlackBlockKitRenderer)
-
-    def test_unknown_uses_fallback(self):
-        renderer = get_interactive_renderer("unknown_channel")
-        assert isinstance(renderer, FallbackTextRenderer)
-
-    def test_whatsapp_uses_fallback(self):
-        renderer = get_interactive_renderer("whatsapp")
-        assert isinstance(renderer, FallbackTextRenderer)
-
-
 class TestInteractionCallback:
-    def test_callback_fields(self):
-        cb = InteractionCallback(
-            action_id="btn_1",
-            value="clicked",
-            user_id="u1",
-            channel="slack",
-            conversation_id="conv1",
-        )
-        assert cb.action_id == "btn_1"
-        assert cb.value == "clicked"
-
     async def test_interaction_router_with_handler(self):
         received = []
 

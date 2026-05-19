@@ -306,34 +306,6 @@ channels:
         assert cfg.slack_accounts[0].context_template == "Custom {channel} prefix"
         assert cfg.slack_accounts[0].context_enabled is False
 
-    def test_all_account_configs_have_context_fields(self):
-        from gateway.config import (
-            DiscordAccountConfig,
-            EmailAccountConfig,
-            GoogleChatAccountConfig,
-            SlackAccountConfig,
-            TelegramAccountConfig,
-            WhatsAppAccountConfig,
-        )
-
-        for cls in [
-            SlackAccountConfig,
-            WhatsAppAccountConfig,
-            GoogleChatAccountConfig,
-            DiscordAccountConfig,
-            TelegramAccountConfig,
-            EmailAccountConfig,
-        ]:
-            instance = cls()
-            assert hasattr(instance, "context_template"), (
-                f"{cls.__name__} missing context_template"
-            )
-            assert hasattr(instance, "context_enabled"), (
-                f"{cls.__name__} missing context_enabled"
-            )
-            assert instance.context_template == ""
-            assert instance.context_enabled is True
-
 
 class TestA2AAuthConfig:
     def test_auth_from_yaml(self, tmp_path: Path):

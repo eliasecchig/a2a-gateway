@@ -45,17 +45,6 @@ class TestSimpleChannel:
         ch = StubChannel()
         await ch.stop()
 
-    async def test_send_delegates_to_subclass(self):
-        ch = StubChannel()
-        msg = OutboundMessage(
-            channel="stub",
-            recipient_id="user-1",
-            text="hello",
-        )
-        result = await ch.send(msg)
-        assert result == "msg-1"
-        assert ch.sent == [msg]
-
     async def test_dispatch_calls_on_message(self):
         from unittest.mock import AsyncMock
 

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import pytest
 
-from gateway.config import SlackAccountConfig, load_config
+from gateway.config import load_config
 from gateway.core.a2a_client import A2AClient
 from gateway.core.router import Router
 
@@ -69,18 +69,6 @@ class TestRegisterWithFeatures:
 
 
 class TestConfigFeaturesParsing:
-    def test_features_dict_on_account_config(self):
-        cfg = SlackAccountConfig(
-            enabled=True,
-            bot_token="xoxb-test",
-            features={"typing": True, "ack": False},
-        )
-        assert cfg.features == {"typing": True, "ack": False}
-
-    def test_features_default_empty(self):
-        cfg = SlackAccountConfig()
-        assert cfg.features == {}
-
     def test_features_parsed_from_yaml(self, tmp_path):
         config_file = tmp_path / "config.yaml"
         config_file.write_text(

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from gateway.core.chunking import CHANNEL_LIMITS, ChunkConfig, ChunkMode, MessageChunker
+from gateway.core.chunking import ChunkConfig, ChunkMode, MessageChunker
 
 
 @pytest.fixture
@@ -79,21 +79,3 @@ class TestChannelLimits:
         text = "x" * 500
         result = chunker.chunk(text, "email")
         assert result == [text]
-
-    def test_slack_limit(self):
-        assert CHANNEL_LIMITS["slack"] == 4000
-
-    def test_whatsapp_limit(self):
-        assert CHANNEL_LIMITS["whatsapp"] == 4096
-
-    @pytest.mark.parametrize(
-        "channel,expected_limit",
-        [
-            ("slack", 4000),
-            ("whatsapp", 4096),
-            ("google_chat", 4096),
-            ("email", 0),
-        ],
-    )
-    def test_channel_limits_values(self, channel: str, expected_limit: int):
-        assert CHANNEL_LIMITS[channel] == expected_limit

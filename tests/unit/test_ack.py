@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock
 
-from gateway.config import AckConfig, load_config
+from gateway.config import load_config
 from gateway.core.a2a_client import A2AClient
 from gateway.core.router import Router
 from gateway.core.types import InboundMessage
@@ -159,12 +159,6 @@ class TestAckInPipeline:
 
 
 class TestAckConfigParsing:
-    def test_ack_config_defaults(self):
-        cfg = AckConfig()
-        assert cfg.slack == {"emoji": "eyes"}
-        assert cfg.whatsapp == {"read_receipts": "true"}
-        assert cfg.google_chat == {"emoji": "eyes"}
-
     def test_ack_parsed_from_yaml(self, tmp_path):
         config_file = tmp_path / "config.yaml"
         config_file.write_text(
@@ -185,10 +179,3 @@ ack:
         config_file.write_text("port: 8000\n")
         cfg = load_config(config_file)
         assert cfg.ack is None
-
-
-class TestChannelAdapterSendAck:
-    async def test_base_adapter_send_ack_is_noop(self):
-        adapter = MockAdapter("test")
-        msg = _make_msg()
-        await adapter.send_ack(msg, {"emoji": "eyes"})

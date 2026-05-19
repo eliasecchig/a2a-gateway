@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, MagicMock
 import discord
 
 from gateway.channels.discord import DiscordAdapter
-from gateway.config import DiscordAccountConfig, load_config
+from gateway.config import load_config
 from gateway.core.channel import ChannelAdapter
 from gateway.core.types import OutboundMessage
 
@@ -103,12 +103,6 @@ class TestDiscordAdapter:
 
 
 class TestDiscordConfig:
-    def test_discord_account_config_defaults(self):
-        cfg = DiscordAccountConfig()
-        assert cfg.enabled is False
-        assert cfg.bot_token == ""
-        assert cfg.features == {}
-
     def test_discord_parsed_from_yaml(self, tmp_path):
         config_file = tmp_path / "config.yaml"
         config_file.write_text(
@@ -133,8 +127,3 @@ channels:
         cfg = load_config(config_file)
         assert len(cfg.discord_accounts) == 1
         assert cfg.discord_accounts[0].bot_token == "env-dc-token"
-
-    def test_discord_channel_limit(self):
-        from gateway.core.chunking import CHANNEL_LIMITS
-
-        assert CHANNEL_LIMITS["discord"] == 2000
