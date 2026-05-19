@@ -5,7 +5,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from gateway.channels.discord import DiscordAdapter
 from gateway.channels.email import EmailAdapter
+from gateway.channels.telegram import TelegramAdapter
 from gateway.channels.whatsapp import WhatsAppAdapter
 from gateway.core.channel import ChannelAdapter
 from gateway.core.simple_channel import SimpleChannel
@@ -59,10 +61,25 @@ def _make_adapters() -> list[tuple[str, ChannelAdapter]]:
             )
         )
 
+    with patch("gateway.channels.discord.discord.Client"):
+        adapters.append(("discord", DiscordAdapter(bot_token="fake-discord-token")))
+
+    adapters.append(("telegram", TelegramAdapter(bot_token="fake-telegram-token")))
+
     return adapters
 
 
-@pytest.fixture(params=["contract_stub", "email", "whatsapp", "slack", "google_chat"])
+@pytest.fixture(
+    params=[
+        "contract_stub",
+        "email",
+        "whatsapp",
+        "slack",
+        "google_chat",
+        "discord",
+        "telegram",
+    ]
+)
 def adapter(request: pytest.FixtureRequest) -> ChannelAdapter:
     adapters = _make_adapters()
     lookup = dict(adapters)
@@ -177,3 +194,21 @@ class TestChannelContract:
     def test_simple_channel_custom_account_name(self):
         ch = _ContractStubChannel(account_id="custom")
         assert ch.name == "contract_stub:custom"
+
+    def test_discord_default_name(self):
+        with patch("gateway.channels.discord.discord.Client"):
+            adapter = DiscordAdapter(bot_token="fake")
+            assert adapter.name == "discord"
+
+    def test_discord_custom_account_name(self):
+        with patch("gateway.channels.discord.discord.Client"):
+            adapter = DiscordAdapter(bot_token="fake", account_id="prod")
+            assert adapter.name == "discord:prod"
+
+    def test_telegram_default_name(self):
+        adapter = TelegramAdapter(bot_token="fake")
+        assert adapter.name == "telegram"
+
+    def test_telegram_custom_account_name(self):
+        adapter = TelegramAdapter(bot_token="fake", account_id="prod")
+        assert adapter.name == "telegram:prod"

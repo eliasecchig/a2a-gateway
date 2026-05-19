@@ -20,27 +20,10 @@ import discord
 
 from gateway.channels.discord import DiscordAdapter
 from gateway.config import load_config
-from gateway.core.channel import ChannelAdapter
 from gateway.core.types import OutboundMessage
 
 
 class TestDiscordAdapter:
-    def test_is_channel_adapter(self):
-        adapter = DiscordAdapter(bot_token="test-token")
-        assert isinstance(adapter, ChannelAdapter)
-
-    def test_default_name(self):
-        adapter = DiscordAdapter(bot_token="test-token")
-        assert adapter.name == "discord"
-
-    def test_custom_account_name(self):
-        adapter = DiscordAdapter(bot_token="test-token", account_id="server_a")
-        assert adapter.name == "discord:server_a"
-
-    def test_supports_editing(self):
-        adapter = DiscordAdapter(bot_token="test-token")
-        assert adapter.supports_editing is True
-
     async def test_send_text(self):
         adapter = DiscordAdapter(bot_token="test-token")
         mock_channel = AsyncMock(spec=discord.TextChannel)

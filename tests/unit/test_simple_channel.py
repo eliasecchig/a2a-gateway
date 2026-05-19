@@ -19,32 +19,6 @@ class StubChannel(SimpleChannel):
 
 
 class TestSimpleChannel:
-    def test_is_channel_adapter(self):
-        from gateway.core.channel import ChannelAdapter
-
-        ch = StubChannel()
-        assert isinstance(ch, ChannelAdapter)
-
-    def test_channel_type(self):
-        ch = StubChannel()
-        assert ch.channel_type == "stub"
-
-    def test_name_default_account(self):
-        ch = StubChannel()
-        assert ch.name == "stub"
-
-    def test_name_custom_account(self):
-        ch = StubChannel(account_id="prod")
-        assert ch.name == "stub:prod"
-
-    async def test_start_is_noop(self):
-        ch = StubChannel()
-        await ch.start()
-
-    async def test_stop_is_noop(self):
-        ch = StubChannel()
-        await ch.stop()
-
     async def test_dispatch_calls_on_message(self):
         from unittest.mock import AsyncMock
 

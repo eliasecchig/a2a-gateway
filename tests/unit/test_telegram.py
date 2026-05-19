@@ -18,27 +18,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 from gateway.channels.telegram import TelegramAdapter
 from gateway.config import load_config
-from gateway.core.channel import ChannelAdapter
 from gateway.core.types import InboundMessage, OutboundMessage
 
 
 class TestTelegramAdapter:
-    def test_is_channel_adapter(self):
-        adapter = TelegramAdapter(bot_token="test-token")
-        assert isinstance(adapter, ChannelAdapter)
-
-    def test_default_name(self):
-        adapter = TelegramAdapter(bot_token="test-token")
-        assert adapter.name == "telegram"
-
-    def test_custom_account_name(self):
-        adapter = TelegramAdapter(bot_token="test-token", account_id="bot_a")
-        assert adapter.name == "telegram:bot_a"
-
-    def test_supports_editing(self):
-        adapter = TelegramAdapter(bot_token="test-token")
-        assert adapter.supports_editing is True
-
     async def test_send_text(self):
         adapter = TelegramAdapter(bot_token="test-token")
         mock_bot = AsyncMock()
