@@ -19,6 +19,7 @@ import respx
 from httpx import Response
 
 from gateway.core.a2a_client import A2AClient
+from gateway.core.chunking import ChunkConfig, ChunkMode
 from gateway.core.rate_limit import BackoffConfig
 from gateway.core.router import Router
 from gateway.core.types import InboundMessage, OutboundMessage
@@ -141,6 +142,49 @@ class TestStreamingPipeline:
         assert adapter.sent, "expected at least one outbound send"
         final_text = adapter.edits[-1][2] if adapter.edits else adapter.sent[-1].text
         assert final_text == "final answer"
+        await client.close()
+
+    @respx.mock
+    async def test_streaming_finalize_chunks_overflow_into_new_messages(self):
+        respx.get(AGENT_CARD_URL).mock(
+            return_value=Response(200, json=_agent_card(streaming=True))
+        )
+        long_text = ("para. " * 200 + "\n\n") * 5
+        sse = (
+            'data: {"jsonrpc":"2.0","id":1,"result":{"task":{'
+            '"id":"t1","contextId":"c1",'
+            '"status":{"state":"TASK_STATE_COMPLETED"},'
+            '"artifacts":[{"parts":[{"text":'
+            + repr(long_text).replace("'", '"')
+            + "}]}]"
+            "}}}\n\n"
+        )
+        respx.post(A2A_URL).mock(
+            return_value=Response(
+                200,
+                content=sse,
+                headers={"content-type": "text/event-stream"},
+            )
+        )
+
+        client = A2AClient(A2A_URL)
+        router = Router(
+            client,
+            streaming_update_interval_ms=0,
+            backoff_config=BackoffConfig(max_retries=0),
+            chunk_config=ChunkConfig(mode=ChunkMode.NEWLINE, default_limit=2000),
+        )
+        adapter = EditableAdapter("discord")
+        router.register(adapter)
+        await router.start_all()
+
+        await router._handle_inner(_msg(channel="discord"))
+
+        all_chunks = [e[2] for e in adapter.edits] + [m.text for m in adapter.sent]
+        assert all(
+            len(c) <= 2000 for c in all_chunks if c
+        ), f"chunks exceeded discord limit: {[len(c) for c in all_chunks]}"
+        assert len(all_chunks) > 1, "long streamed text must produce multiple chunks"
         await client.close()
 
     @respx.mock

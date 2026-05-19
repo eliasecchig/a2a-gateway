@@ -20,7 +20,7 @@ import time
 from gateway.core.a2a_client import A2AClient, A2AResponse, A2AStreamEvent
 from gateway.core.capabilities import AgentCapabilities, CapabilityDiscovery
 from gateway.core.channel import ChannelAdapter
-from gateway.core.chunking import ChunkConfig, MessageChunker
+from gateway.core.chunking import CHANNEL_LIMITS, ChunkConfig, MessageChunker
 from gateway.core.concurrency import ConcurrencyLimiter
 from gateway.core.context import ChannelContextInjector
 from gateway.core.debounce import DebounceConfig, Debouncer
@@ -371,6 +371,13 @@ class Router:
         )
         logger.debug("[%s] agent: %s", msg.channel, accumulated_text)
 
+    @staticmethod
+    def _truncate_to_channel_limit(text: str, base_ch: str) -> str:
+        limit = CHANNEL_LIMITS.get(base_ch, 0)
+        if limit <= 0 or len(text) <= limit:
+            return text
+        return text[: max(limit - 1, 0)].rstrip() + "…"
+
     async def _maybe_emit_partial(
         self,
         *,
@@ -387,6 +394,7 @@ class Router:
             return sent_msg_id, last_update
 
         formatted = get_markdown_adapter(base_ch).format_text(accumulated_text)
+        formatted = self._truncate_to_channel_limit(formatted, base_ch)
         if sent_msg_id is None:
             sent_msg_id = await adapter.send(
                 OutboundMessage(
@@ -430,31 +438,56 @@ class Router:
         final_event: A2AStreamEvent | None,
     ) -> None:
         formatted = get_markdown_adapter(base_ch).format_text(accumulated_text)
+        chunks = (
+            self._chunker.chunk(formatted, base_ch)
+            if self._chunker and formatted
+            else [formatted]
+            if formatted
+            else []
+        )
         attachments = final_event.attachments if final_event else []
-        if sent_msg_id is not None:
+
+        if sent_msg_id is not None and chunks:
             await adapter.edit_message(
                 sent_msg_id,
                 msg.conversation_id or msg.sender_id,
-                formatted,
+                chunks[0],
                 msg.thread_id,
             )
-            if attachments:
-                await adapter.send(
-                    OutboundMessage(
-                        channel=msg.channel,
-                        recipient_id=msg.sender_id,
-                        text="",
-                        thread_id=msg.thread_id,
-                        conversation_id=msg.conversation_id,
-                        attachments=attachments,
-                    )
-                )
-        elif accumulated_text:
+            overflow_chunks = chunks[1:]
+        elif chunks:
             await adapter.send(
                 OutboundMessage(
                     channel=msg.channel,
                     recipient_id=msg.sender_id,
-                    text=formatted,
+                    text=chunks[0],
+                    thread_id=msg.thread_id,
+                    conversation_id=msg.conversation_id,
+                )
+            )
+            overflow_chunks = chunks[1:]
+        else:
+            overflow_chunks = []
+
+        for i, chunk_text in enumerate(overflow_chunks):
+            is_last_chunk = i == len(overflow_chunks) - 1
+            await adapter.send(
+                OutboundMessage(
+                    channel=msg.channel,
+                    recipient_id=msg.sender_id,
+                    text=chunk_text,
+                    thread_id=msg.thread_id,
+                    conversation_id=msg.conversation_id,
+                    attachments=attachments if is_last_chunk else [],
+                )
+            )
+
+        if attachments and not overflow_chunks:
+            await adapter.send(
+                OutboundMessage(
+                    channel=msg.channel,
+                    recipient_id=msg.sender_id,
+                    text="",
                     thread_id=msg.thread_id,
                     conversation_id=msg.conversation_id,
                     attachments=attachments,
