@@ -357,3 +357,105 @@ class TestRouterPipeline:
         sent_text = req_body["params"]["message"]["parts"][0]["text"]
         assert sent_text == "Platform: Slack\n\nhi"
         await client.close()
+
+
+class _TrackingAckAdapter(MockAdapter):
+    def __init__(self, channel_name: str = "slack", account_id: str = "default") -> None:
+        super().__init__(channel_name=channel_name, account_id=account_id)
+        self.events: list[tuple[str, dict | None]] = []
+        self.ack_should_fail = False
+
+    async def send_ack(self, message: InboundMessage, config: dict | None = None) -> None:
+        self.events.append(("ack", config))
+        if self.ack_should_fail:
+            raise RuntimeError("ack boom")
+
+    async def send(self, message):
+        self.events.append(("send", None))
+        return await super().send(message)
+
+
+@pytest.mark.asyncio
+class TestRouterAckPipeline:
+    @respx.mock
+    async def test_ack_fires_before_a2a_call_with_correct_config(self):
+        route = respx.post(A2A_URL).mock(
+            return_value=Response(200, json=_a2a_result("reply"))
+        )
+        client = A2AClient(A2A_URL)
+        router = Router(
+            client,
+            ack_config={"slack": {"emoji": "wave"}},
+            backoff_config=BackoffConfig(max_retries=0),
+        )
+        adapter = _TrackingAckAdapter("slack", account_id="workspace_a")
+        router.register(adapter)
+
+        assert adapter.name == "slack:workspace_a"
+        await adapter.on_message(_msg(channel="slack:workspace_a"))
+
+        kinds = [e[0] for e in adapter.events]
+        assert kinds.index("ack") < kinds.index("send")
+        assert route.call_count == 1
+        ack_events = [cfg for kind, cfg in adapter.events if kind == "ack"]
+        assert ack_events == [{"emoji": "wave"}]
+        await client.close()
+
+    @respx.mock
+    async def test_ack_failure_does_not_block_delivery(self):
+        respx.post(A2A_URL).mock(return_value=Response(200, json=_a2a_result("reply")))
+        client = A2AClient(A2A_URL)
+        router = Router(
+            client,
+            ack_config={"slack": {"emoji": "eyes"}},
+            backoff_config=BackoffConfig(max_retries=0),
+        )
+        adapter = _TrackingAckAdapter("slack")
+        adapter.ack_should_fail = True
+        router.register(adapter)
+
+        await adapter.on_message(_msg(channel="slack"))
+
+        assert len(adapter.sent) == 1
+        assert adapter.sent[0].text == "reply"
+        await client.close()
+
+    @respx.mock
+    @pytest.mark.parametrize(
+        "ack_config,features,channel,expected_ack_calls",
+        [
+            (None, None, "slack", 0),
+            ({"slack": {"emoji": "eyes"}}, {"ack": False}, "slack", 0),
+            ({"slack": {"emoji": "eyes"}}, None, "whatsapp", 1),
+        ],
+        ids=[
+            "no_ack_config_globally",
+            "feature_flag_disables_ack",
+            "channel_missing_from_ack_config",
+        ],
+    )
+    async def test_ack_skip_conditions(
+        self,
+        ack_config: dict | None,
+        features: dict | None,
+        channel: str,
+        expected_ack_calls: int,
+    ):
+        respx.post(A2A_URL).mock(return_value=Response(200, json=_a2a_result("reply")))
+        client = A2AClient(A2A_URL)
+        router = Router(
+            client,
+            ack_config=ack_config,
+            backoff_config=BackoffConfig(max_retries=0),
+        )
+        adapter = _TrackingAckAdapter(channel_name=channel)
+        router.register(adapter, features=features)
+
+        await adapter.on_message(_msg(channel=channel))
+
+        ack_events = [cfg for kind, cfg in adapter.events if kind == "ack"]
+        assert len(ack_events) == expected_ack_calls
+        if expected_ack_calls:
+            assert ack_events[0] is None
+        assert len(adapter.sent) == 1
+        await client.close()
