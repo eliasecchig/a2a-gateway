@@ -144,6 +144,55 @@ class TestStreamingPipeline:
         await client.close()
 
     @respx.mock
+    async def test_streaming_final_attachments_sent_after_edit(self):
+        respx.get(AGENT_CARD_URL).mock(
+            return_value=Response(200, json=_agent_card(streaming=True))
+        )
+        sse = (
+            'data: {"jsonrpc":"2.0","id":1,"result":{"task":{'
+            '"id":"t1","contextId":"c1",'
+            '"status":{"state":"TASK_STATE_WORKING"},'
+            '"artifacts":[{"parts":[{"text":"partial"}]}]'
+            "}}}\n\n"
+            'data: {"jsonrpc":"2.0","id":1,"result":{"task":{'
+            '"id":"t1","contextId":"c1",'
+            '"status":{"state":"TASK_STATE_COMPLETED"},'
+            '"artifacts":[{"parts":['
+            '{"text":"final answer"},'
+            '{"url":"https://example.com/report.pdf",'
+            '"mediaType":"application/pdf","filename":"report.pdf"}'
+            "]}]"
+            "}}}\n\n"
+        )
+        respx.post(A2A_URL).mock(
+            return_value=Response(
+                200,
+                content=sse,
+                headers={"content-type": "text/event-stream"},
+            )
+        )
+
+        client = A2AClient(A2A_URL)
+        router = Router(
+            client,
+            streaming_update_interval_ms=0,
+            backoff_config=BackoffConfig(max_retries=0),
+        )
+        adapter = EditableAdapter("slack")
+        router.register(adapter)
+        await router.start_all()
+
+        await router._handle_inner(_msg())
+
+        assert adapter.edits, "expected text to be edited in place"
+        assert adapter.edits[-1][2] == "final answer"
+        followup = [m for m in adapter.sent if m.attachments]
+        assert len(followup) == 1, "attachments must arrive as one follow-up send"
+        assert followup[0].text == ""
+        assert followup[0].attachments[0].url == "https://example.com/report.pdf"
+        await client.close()
+
+    @respx.mock
     @pytest.mark.parametrize(
         "agent_streaming,adapter_editable,update_interval_ms",
         [

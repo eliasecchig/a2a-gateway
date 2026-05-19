@@ -138,29 +138,30 @@ class GoogleChatAdapter(ChannelAdapter):
 
     async def send(self, message: OutboundMessage) -> str | None:
         space = message.conversation_id or ""
-        url = f"{CHAT_API}/{space}/messages"
-
-        body: dict[str, Any] = {"text": message.text}
-        if message.thread_id:
-            body["thread"] = {"name": message.thread_id}
-            url += "?messageReplyOption=REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD"
-
+        base_url = f"{CHAT_API}/{space}/messages"
         headers = await self._get_auth_headers()
-        resp = await self._http.post(url, json=body, headers=headers)
         msg_name: str | None = None
-        if resp.status_code != 200:
-            logger.error("google chat send failed: %s %s", resp.status_code, resp.text)
-        else:
-            msg_name = resp.json().get("name")
+
+        if message.text:
+            url = base_url
+            body: dict[str, Any] = {"text": message.text}
+            if message.thread_id:
+                body["thread"] = {"name": message.thread_id}
+                url += "?messageReplyOption=REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD"
+            resp = await self._http.post(url, json=body, headers=headers)
+            if resp.status_code != 200:
+                logger.error(
+                    "google chat send failed: %s %s", resp.status_code, resp.text
+                )
+            else:
+                msg_name = resp.json().get("name")
 
         for att in message.attachments:
             if att.url:
                 att_body: dict[str, Any] = {"text": att.url}
                 if message.thread_id:
                     att_body["thread"] = {"name": message.thread_id}
-                await self._http.post(
-                    f"{CHAT_API}/{space}/messages", json=att_body, headers=headers
-                )
+                await self._http.post(base_url, json=att_body, headers=headers)
         return msg_name
 
     async def edit_message(
