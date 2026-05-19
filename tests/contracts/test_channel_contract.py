@@ -35,6 +35,7 @@ def _make_adapters() -> list[tuple[str, ChannelAdapter]]:
                 access_token="fake",
                 phone_number_id="123",
                 verify_token="tok",
+                app_secret="secret",
             ),
         )
     )
@@ -57,7 +58,10 @@ def _make_adapters() -> list[tuple[str, ChannelAdapter]]:
         adapters.append(
             (
                 "google_chat",
-                GoogleChatAdapter(service_account_path="fake.json"),
+                GoogleChatAdapter(
+                    service_account_path="fake.json",
+                    verification_token="tok",
+                ),
             )
         )
 
@@ -142,12 +146,18 @@ class TestChannelContract:
         assert adapter.name == "email:support"
 
     def test_whatsapp_default_name(self):
-        adapter = WhatsAppAdapter(access_token="x", phone_number_id="1", verify_token="t")
+        adapter = WhatsAppAdapter(
+            access_token="x", phone_number_id="1", verify_token="t", app_secret="s"
+        )
         assert adapter.name == "whatsapp"
 
     def test_whatsapp_custom_account_name(self):
         adapter = WhatsAppAdapter(
-            access_token="x", phone_number_id="1", verify_token="t", account_id="biz"
+            access_token="x",
+            phone_number_id="1",
+            verify_token="t",
+            app_secret="s",
+            account_id="biz",
         )
         assert adapter.name == "whatsapp:biz"
 
@@ -173,7 +183,9 @@ class TestChannelContract:
         ):
             from gateway.channels.google_chat import GoogleChatAdapter
 
-            adapter = GoogleChatAdapter(service_account_path="fake.json")
+            adapter = GoogleChatAdapter(
+                service_account_path="fake.json", verification_token="tok"
+            )
             assert adapter.name == "google_chat"
 
     def test_google_chat_custom_account_name(self):
@@ -183,7 +195,9 @@ class TestChannelContract:
             from gateway.channels.google_chat import GoogleChatAdapter
 
             adapter = GoogleChatAdapter(
-                service_account_path="fake.json", account_id="org1"
+                service_account_path="fake.json",
+                verification_token="tok",
+                account_id="org1",
             )
             assert adapter.name == "google_chat:org1"
 

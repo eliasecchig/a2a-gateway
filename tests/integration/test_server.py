@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
 from unittest.mock import patch
 
 import pytest
@@ -61,6 +64,7 @@ class TestServer:
                     verify_token="test-token",
                     access_token="fake",
                     phone_number_id="123",
+                    app_secret="app-secret",
                 )
             ]
         )
@@ -87,6 +91,7 @@ class TestServer:
                     verify_token="test-token",
                     access_token="fake",
                     phone_number_id="123",
+                    app_secret="app-secret",
                 )
             ]
         )
@@ -105,6 +110,7 @@ class TestServer:
         assert resp.status_code == 403
 
     async def test_whatsapp_webhook_post(self):
+        app_secret = "app-secret"
         config = GatewayConfig(
             whatsapp_accounts=[
                 WhatsAppAccountConfig(
@@ -112,6 +118,7 @@ class TestServer:
                     verify_token="tok",
                     access_token="fake",
                     phone_number_id="123",
+                    app_secret=app_secret,
                 )
             ]
         )
@@ -139,14 +146,43 @@ class TestServer:
                 }
             ]
         }
+        raw = json.dumps(payload).encode()
+        sig = "sha256=" + hmac.new(app_secret.encode(), raw, hashlib.sha256).hexdigest()
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
         ) as client:
-            resp = await client.post("/webhooks/whatsapp", json=payload)
+            resp = await client.post(
+                "/webhooks/whatsapp",
+                content=raw,
+                headers={
+                    "content-type": "application/json",
+                    "x-hub-signature-256": sig,
+                },
+            )
         assert resp.status_code == 200
         assert resp.json()["status"] == "ok"
 
+    async def test_whatsapp_webhook_rejects_unsigned(self):
+        config = GatewayConfig(
+            whatsapp_accounts=[
+                WhatsAppAccountConfig(
+                    enabled=True,
+                    verify_token="tok",
+                    access_token="fake",
+                    phone_number_id="123",
+                    app_secret="app-secret",
+                )
+            ]
+        )
+        app = create_app(config)
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            resp = await client.post("/webhooks/whatsapp", json={"entry": []})
+        assert resp.status_code == 401
+
     async def test_google_chat_webhook_post(self):
+        token = "verify-tok"
         with patch(
             "gateway.channels.google_chat.service_account.Credentials.from_service_account_file"
         ):
@@ -155,6 +191,7 @@ class TestServer:
                     GoogleChatAccountConfig(
                         enabled=True,
                         service_account_path="fake.json",
+                        verification_token=token,
                     )
                 ]
             )
@@ -171,8 +208,32 @@ class TestServer:
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
         ) as client:
-            resp = await client.post("/webhooks/google-chat", json=event)
+            resp = await client.post(
+                "/webhooks/google-chat",
+                json=event,
+                headers={"authorization": f"Bearer {token}"},
+            )
         assert resp.status_code == 200
+
+    async def test_google_chat_webhook_rejects_unauthenticated(self):
+        with patch(
+            "gateway.channels.google_chat.service_account.Credentials.from_service_account_file"
+        ):
+            config = GatewayConfig(
+                google_chat_accounts=[
+                    GoogleChatAccountConfig(
+                        enabled=True,
+                        service_account_path="fake.json",
+                        verification_token="verify-tok",
+                    )
+                ]
+            )
+            app = create_app(config)
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            resp = await client.post("/webhooks/google-chat", json={"type": "MESSAGE"})
+        assert resp.status_code == 401
 
     async def test_all_defaults_disabled(self):
         config = GatewayConfig(
@@ -202,6 +263,7 @@ class TestServer:
                     verify_token="tok",
                     access_token="fake",
                     phone_number_id="123",
+                    app_secret="app-secret",
                 )
             ]
         )

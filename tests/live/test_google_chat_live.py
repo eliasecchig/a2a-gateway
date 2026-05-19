@@ -20,6 +20,7 @@ def _make_adapter() -> GoogleChatAdapter:
     env = require_env("GOOGLE_CHAT_SA_PATH")
     return GoogleChatAdapter(
         service_account_path=env["GOOGLE_CHAT_SA_PATH"],
+        verification_token="test",
     )
 
 

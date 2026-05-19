@@ -27,6 +27,7 @@ def _make_adapter() -> WhatsAppAdapter:
         access_token=env["WHATSAPP_ACCESS_TOKEN"],
         phone_number_id=env["WHATSAPP_PHONE_ID"],
         verify_token="test",
+        app_secret="test",
     )
 
 

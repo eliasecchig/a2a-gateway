@@ -20,7 +20,7 @@ import logging
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from gateway.core.channel import ChannelAdapter
 from gateway.core.types import Attachment, InboundMessage, OutboundMessage
@@ -45,10 +45,14 @@ class WhatsAppAdapter(ChannelAdapter):
         access_token: str,
         phone_number_id: str,
         verify_token: str,
-        app_secret: str = "",
+        app_secret: str,
         account_id: str = "default",
     ) -> None:
         super().__init__(account_id=account_id)
+        if not app_secret:
+            raise ValueError(
+                "WhatsApp app_secret is required for webhook signature verification"
+            )
         self._access_token = access_token
         self._phone_number_id = phone_number_id
         self._verify_token = verify_token
@@ -79,10 +83,10 @@ class WhatsAppAdapter(ChannelAdapter):
         @self.router.post("")
         async def webhook(request: Request) -> dict[str, str]:
             raw = await request.body()
-            if self._app_secret:
-                sig = request.headers.get("x-hub-signature-256", "")
-                if not self._verify_signature(raw, sig):
-                    return {"status": "invalid signature"}
+            sig = request.headers.get("x-hub-signature-256", "")
+            if not self._verify_signature(raw, sig):
+                logger.warning("whatsapp webhook rejected: invalid signature")
+                raise HTTPException(status_code=401, detail="invalid signature")
 
             import json as _json
 

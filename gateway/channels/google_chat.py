@@ -46,10 +46,14 @@ class GoogleChatAdapter(ChannelAdapter):
     def __init__(
         self,
         service_account_path: str,
+        verification_token: str,
         account_id: str = "default",
-        verification_token: str = "",
     ) -> None:
         super().__init__(account_id=account_id)
+        if not verification_token:
+            raise ValueError(
+                "Google Chat verification_token is required for webhook authentication"
+            )
         self._verification_token = verification_token
         self._creds = service_account.Credentials.from_service_account_file(
             service_account_path, scopes=SCOPES
@@ -67,10 +71,10 @@ class GoogleChatAdapter(ChannelAdapter):
     def _setup_routes(self) -> None:
         @self.router.post("", response_model=None)
         async def webhook(request: Request) -> dict[str, Any] | Response:
-            if self._verification_token:
-                token = _event_token_from_header(request)
-                if not token or not hmac.compare_digest(token, self._verification_token):
-                    return Response(status_code=403)
+            token = _event_token_from_header(request)
+            if not token or not hmac.compare_digest(token, self._verification_token):
+                logger.warning("google_chat webhook rejected: invalid bearer token")
+                return Response(status_code=401)
 
             event = await request.json()
             event_type = event.get("type", "")
