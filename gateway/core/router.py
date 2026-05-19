@@ -430,6 +430,7 @@ class Router:
         final_event: A2AStreamEvent | None,
     ) -> None:
         formatted = get_markdown_adapter(base_ch).format_text(accumulated_text)
+        attachments = final_event.attachments if final_event else []
         if sent_msg_id is not None:
             await adapter.edit_message(
                 sent_msg_id,
@@ -437,6 +438,17 @@ class Router:
                 formatted,
                 msg.thread_id,
             )
+            if attachments:
+                await adapter.send(
+                    OutboundMessage(
+                        channel=msg.channel,
+                        recipient_id=msg.sender_id,
+                        text="",
+                        thread_id=msg.thread_id,
+                        conversation_id=msg.conversation_id,
+                        attachments=attachments,
+                    )
+                )
         elif accumulated_text:
             await adapter.send(
                 OutboundMessage(
@@ -445,7 +457,7 @@ class Router:
                     text=formatted,
                     thread_id=msg.thread_id,
                     conversation_id=msg.conversation_id,
-                    attachments=(final_event.attachments if final_event else []),
+                    attachments=attachments,
                 )
             )
 
