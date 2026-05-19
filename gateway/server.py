@@ -159,7 +159,7 @@ def _register_builtin_channels(
         adapter = GoogleChatAdapter(
             service_account_path=acct.service_account_path,
             account_id=acct.account_id,
-            verification_token=acct.verification_token,
+            audience=acct.audience,
         )
         router.register(
             adapter,

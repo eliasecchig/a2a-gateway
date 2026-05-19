@@ -182,37 +182,47 @@ class TestServer:
         assert resp.status_code == 401
 
     async def test_google_chat_webhook_post(self):
-        token = "verify-tok"
-        with patch(
-            "gateway.channels.google_chat.service_account.Credentials.from_service_account_file"
+        audience = "https://example.com/webhooks/google-chat"
+        with (
+            patch(
+                "gateway.channels.google_chat.service_account.Credentials.from_service_account_file"
+            ),
+            patch(
+                "gateway.channels.google_chat.id_token.verify_oauth2_token",
+                return_value={
+                    "email": "chat@system.gserviceaccount.com",
+                    "email_verified": True,
+                    "aud": audience,
+                },
+            ),
         ):
             config = GatewayConfig(
                 google_chat_accounts=[
                     GoogleChatAccountConfig(
                         enabled=True,
                         service_account_path="fake.json",
-                        verification_token=token,
+                        audience=audience,
                     )
                 ]
             )
             app = create_app(config)
-        event = {
-            "type": "MESSAGE",
-            "message": {
-                "sender": {"name": "users/123", "displayName": "Alice"},
-                "text": "hi bot",
-                "thread": {"name": "spaces/abc/threads/t1"},
-            },
-            "space": {"name": "spaces/abc", "type": "DM"},
-        }
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
-        ) as client:
-            resp = await client.post(
-                "/webhooks/google-chat",
-                json=event,
-                headers={"authorization": f"Bearer {token}"},
-            )
+            event = {
+                "type": "MESSAGE",
+                "message": {
+                    "sender": {"name": "users/123", "displayName": "Alice"},
+                    "text": "hi bot",
+                    "thread": {"name": "spaces/abc/threads/t1"},
+                },
+                "space": {"name": "spaces/abc", "type": "DM"},
+            }
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                resp = await client.post(
+                    "/webhooks/google-chat",
+                    json=event,
+                    headers={"authorization": "Bearer eyJhbGciOiJSUzI1NiJ9.fake.sig"},
+                )
         assert resp.status_code == 200
 
     async def test_google_chat_webhook_rejects_unauthenticated(self):
@@ -224,7 +234,7 @@ class TestServer:
                     GoogleChatAccountConfig(
                         enabled=True,
                         service_account_path="fake.json",
-                        verification_token="verify-tok",
+                        audience="https://example.com/webhooks/google-chat",
                     )
                 ]
             )
@@ -233,6 +243,41 @@ class TestServer:
             transport=ASGITransport(app=app), base_url="http://test"
         ) as client:
             resp = await client.post("/webhooks/google-chat", json={"type": "MESSAGE"})
+        assert resp.status_code == 401
+
+    async def test_google_chat_webhook_rejects_token_with_wrong_issuer(self):
+        audience = "https://example.com/webhooks/google-chat"
+        with (
+            patch(
+                "gateway.channels.google_chat.service_account.Credentials.from_service_account_file"
+            ),
+            patch(
+                "gateway.channels.google_chat.id_token.verify_oauth2_token",
+                return_value={
+                    "email": "attacker@evil.example.com",
+                    "email_verified": True,
+                    "aud": audience,
+                },
+            ),
+        ):
+            config = GatewayConfig(
+                google_chat_accounts=[
+                    GoogleChatAccountConfig(
+                        enabled=True,
+                        service_account_path="fake.json",
+                        audience=audience,
+                    )
+                ]
+            )
+            app = create_app(config)
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                resp = await client.post(
+                    "/webhooks/google-chat",
+                    json={"type": "MESSAGE"},
+                    headers={"authorization": "Bearer eyJhbGciOiJSUzI1NiJ9.fake.sig"},
+                )
         assert resp.status_code == 401
 
     async def test_all_defaults_disabled(self):

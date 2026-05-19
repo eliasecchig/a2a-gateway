@@ -57,7 +57,7 @@ class GoogleChatAccountConfig:
     account_id: str = "default"
     enabled: bool = False
     service_account_path: str = ""
-    verification_token: str = ""
+    audience: str = ""
     context_template: str = ""
     context_enabled: bool = True
     features: dict[str, bool] = field(default_factory=dict)
@@ -365,6 +365,7 @@ def _apply_channel_env_fallbacks(cfg: GatewayConfig) -> None:
             GoogleChatAccountConfig(
                 enabled=True,
                 service_account_path=sa_path,
+                audience=env("GOOGLE_CHAT_AUDIENCE", ""),
             )
         ]
 

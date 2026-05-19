@@ -15,14 +15,13 @@
 from __future__ import annotations
 
 import asyncio
-import hmac
 import logging
 from typing import Any
 
 import httpx
 from fastapi import APIRouter, Request, Response
 from google.auth.transport.requests import Request as AuthRequest
-from google.oauth2 import service_account
+from google.oauth2 import id_token, service_account
 
 from gateway.core.channel import ChannelAdapter
 from gateway.core.types import Attachment, InboundMessage, OutboundMessage
@@ -31,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 CHAT_API = "https://chat.googleapis.com/v1"
 SCOPES = ["https://www.googleapis.com/auth/chat.bot"]
+CHAT_ISSUER_EMAIL = "chat@system.gserviceaccount.com"
 
 
 def _event_token_from_header(request: Request) -> str:
@@ -46,15 +46,16 @@ class GoogleChatAdapter(ChannelAdapter):
     def __init__(
         self,
         service_account_path: str,
-        verification_token: str,
+        audience: str,
         account_id: str = "default",
     ) -> None:
         super().__init__(account_id=account_id)
-        if not verification_token:
+        if not audience:
             raise ValueError(
-                "Google Chat verification_token is required for webhook authentication"
+                "Google Chat audience is required for webhook OIDC verification "
+                "(set it to your deployed webhook URL or GCP project number)"
             )
-        self._verification_token = verification_token
+        self._audience = audience
         self._creds = service_account.Credentials.from_service_account_file(
             service_account_path, scopes=SCOPES
         )
@@ -72,7 +73,7 @@ class GoogleChatAdapter(ChannelAdapter):
         @self.router.post("", response_model=None)
         async def webhook(request: Request) -> dict[str, Any] | Response:
             token = _event_token_from_header(request)
-            if not token or not hmac.compare_digest(token, self._verification_token):
+            if not token or not await self._verify_oidc_token(token):
                 logger.warning("google_chat webhook rejected: invalid bearer token")
                 return Response(status_code=401)
 
@@ -121,6 +122,20 @@ class GoogleChatAdapter(ChannelAdapter):
                 await self.dispatch(msg)
 
             return {"text": ""}
+
+    async def _verify_oidc_token(self, token: str) -> bool:
+        try:
+            idinfo = await asyncio.to_thread(
+                id_token.verify_oauth2_token,
+                token,
+                self._auth_request,
+                self._audience,
+            )
+        except ValueError:
+            return False
+        return idinfo.get("email") == CHAT_ISSUER_EMAIL and idinfo.get(
+            "email_verified", False
+        )
 
     async def _get_auth_headers(self) -> dict[str, str]:
         await asyncio.to_thread(self._creds.refresh, self._auth_request)

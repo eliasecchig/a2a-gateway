@@ -60,7 +60,7 @@ def _make_adapters() -> list[tuple[str, ChannelAdapter]]:
                 "google_chat",
                 GoogleChatAdapter(
                     service_account_path="fake.json",
-                    verification_token="tok",
+                    audience="https://example.com/webhooks/google-chat",
                 ),
             )
         )
@@ -184,7 +184,7 @@ class TestChannelContract:
             from gateway.channels.google_chat import GoogleChatAdapter
 
             adapter = GoogleChatAdapter(
-                service_account_path="fake.json", verification_token="tok"
+                service_account_path="fake.json", audience="https://example.com/webhooks/google-chat"
             )
             assert adapter.name == "google_chat"
 
@@ -196,7 +196,7 @@ class TestChannelContract:
 
             adapter = GoogleChatAdapter(
                 service_account_path="fake.json",
-                verification_token="tok",
+                audience="https://example.com/webhooks/google-chat",
                 account_id="org1",
             )
             assert adapter.name == "google_chat:org1"
