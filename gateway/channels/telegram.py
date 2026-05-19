@@ -108,9 +108,6 @@ class TelegramAdapter(ChannelAdapter):
                 is_mention = True
                 text = text.replace(mention, "").strip()
 
-        if text.startswith("/start"):
-            text = text.removeprefix("/start").strip() or "hello"
-
         sender = message.from_user
         sender_id = str(sender.id) if sender else ""
         sender_name = ""

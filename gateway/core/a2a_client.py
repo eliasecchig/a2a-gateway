@@ -224,9 +224,10 @@ class A2AClient:
 
 
 class A2AStreamEvent:
-    def __init__(  # noqa: PLR0917
+    def __init__(
         self,
         text: str,
+        *,
         is_final: bool = False,
         context_id: str | None = None,
         task_id: str | None = None,

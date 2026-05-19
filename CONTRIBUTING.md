@@ -11,7 +11,11 @@
 git clone https://github.com/eliasecchig/a2a-gateway.git
 cd a2a-gateway
 uv sync
+uv run pre-commit install
 ```
+
+The `pre-commit install` step wires `.pre-commit-config.yaml` into a git hook that
+runs ruff, ruff-format, codespell, and basic file checks on every commit.
 
 ## Running tests
 

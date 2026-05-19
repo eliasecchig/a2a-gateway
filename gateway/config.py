@@ -301,11 +301,11 @@ def load_config(path: str | Path = "config.yaml") -> GatewayConfig:
         ack=_parse_ack(raw.get("ack")),
     )
 
-    _apply_env_overrides(cfg)
+    _apply_env_fallbacks(cfg)
     return cfg
 
 
-def _apply_env_overrides(cfg: GatewayConfig) -> None:
+def _apply_env_fallbacks(cfg: GatewayConfig) -> None:
     import os
 
     env = os.environ.get
@@ -329,6 +329,14 @@ def _apply_env_overrides(cfg: GatewayConfig) -> None:
             raise ValueError(f"PORT must be an integer, got: {val!r}") from None
     if val := env("GATEWAY_PUBLIC_BASE_URL"):
         cfg.public_base_url = val
+
+    _apply_channel_env_fallbacks(cfg)
+
+
+def _apply_channel_env_fallbacks(cfg: GatewayConfig) -> None:
+    import os
+
+    env = os.environ.get
 
     if (token := env("SLACK_BOT_TOKEN")) and not cfg.slack_accounts:
         cfg.slack_accounts = [

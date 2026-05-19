@@ -34,7 +34,7 @@ from gateway.core.rate_limit import (
     RetryWithBackoff,
 )
 from gateway.core.session import SessionState, SessionStore, session_key_for
-from gateway.core.types import InboundMessage, OutboundMessage
+from gateway.core.types import Attachment, InboundMessage, OutboundMessage
 from gateway.core.typing_indicator import TypingIndicator
 
 logger = logging.getLogger(__name__)
@@ -212,12 +212,12 @@ class Router:
             if use_streaming:
                 assert adapter is not None
                 await self._handle_streaming(
-                    msg,
-                    session,
-                    session_key,
-                    base_ch,
-                    adapter,
-                    log_extra,
+                    msg=msg,
+                    session=session,
+                    session_key=session_key,
+                    base_ch=base_ch,
+                    adapter=adapter,
+                    log_extra=log_extra,
                     text=text,
                 )
                 return
@@ -258,6 +258,24 @@ class Router:
         if not adapter:
             return
 
+        await self._send_chunks(
+            adapter=adapter,
+            msg=msg,
+            base_ch=base_ch,
+            chunks=chunks,
+            attachments=resp.attachments,
+        )
+
+    async def _send_chunks(
+        self,
+        *,
+        adapter: ChannelAdapter,
+        msg: InboundMessage,
+        base_ch: str,
+        chunks: list[str],
+        attachments: list[Attachment],
+    ) -> None:
+        limiter = self._channel_limiters.get(base_ch)
         for i, chunk_text in enumerate(chunks):
             is_last = i == len(chunks) - 1
             reply = OutboundMessage(
@@ -266,22 +284,21 @@ class Router:
                 text=chunk_text,
                 thread_id=msg.thread_id,
                 conversation_id=msg.conversation_id,
-                attachments=resp.attachments if is_last else [],
+                attachments=attachments if is_last else [],
             )
-            limiter = self._channel_limiters.get(base_ch)
             if limiter:
                 await limiter.acquire()
             await adapter.send(reply)
 
-    async def _handle_streaming(  # noqa: PLR0917
+    async def _handle_streaming(
         self,
+        *,
         msg: InboundMessage,
         session: SessionState,
         session_key: str,
         base_ch: str,
         adapter: ChannelAdapter,
         log_extra: dict[str, str],
-        *,
         text: str,
     ) -> None:
         t0 = time.monotonic()
@@ -305,41 +322,20 @@ class Router:
                     final_event = event
                     break
 
-                now = time.monotonic()
-                if accumulated_text and (now - last_update) >= interval_s:
-                    formatted = get_markdown_adapter(base_ch).format_text(
-                        accumulated_text
-                    )
-                    if sent_msg_id is None:
-                        reply = OutboundMessage(
-                            channel=msg.channel,
-                            recipient_id=msg.sender_id,
-                            text=formatted,
-                            thread_id=msg.thread_id,
-                            conversation_id=msg.conversation_id,
-                        )
-                        sent_msg_id = await adapter.send(reply)
-                    else:
-                        await adapter.edit_message(
-                            sent_msg_id,
-                            msg.conversation_id or msg.sender_id,
-                            formatted,
-                            msg.thread_id,
-                        )
-                    last_update = now
+                sent_msg_id, last_update = await self._maybe_emit_partial(
+                    accumulated_text=accumulated_text,
+                    sent_msg_id=sent_msg_id,
+                    last_update=last_update,
+                    interval_s=interval_s,
+                    adapter=adapter,
+                    msg=msg,
+                    base_ch=base_ch,
+                )
         except Exception:
             logger.exception("streaming A2A call failed for session %s", session_key)
             if self._health:
                 self._health.record_error(msg.channel, "a2a_stream_failed")
-            await adapter.send(
-                OutboundMessage(
-                    channel=msg.channel,
-                    recipient_id=msg.sender_id,
-                    text="Sorry, I couldn't process your message right now.",
-                    thread_id=msg.thread_id,
-                    conversation_id=msg.conversation_id,
-                )
-            )
+            await self._send_streaming_error(adapter=adapter, msg=msg)
             return
         finally:
             if self._typing:
@@ -353,8 +349,87 @@ class Router:
         if final_event:
             self._session_store.update(session_key, final_event.context_id)
 
-        formatted = get_markdown_adapter(base_ch).format_text(accumulated_text)
+        await self._finalize_streamed_message(
+            accumulated_text=accumulated_text,
+            sent_msg_id=sent_msg_id,
+            adapter=adapter,
+            msg=msg,
+            base_ch=base_ch,
+            final_event=final_event,
+        )
 
+        logger.info(
+            "[%s] streamed response: %d chars, %.0fms",
+            msg.channel,
+            len(accumulated_text),
+            a2a_ms,
+            extra={
+                **log_extra,
+                "a2a_duration_ms": round(a2a_ms, 1),
+                "streaming": True,
+            },
+        )
+        logger.debug("[%s] agent: %s", msg.channel, accumulated_text)
+
+    async def _maybe_emit_partial(
+        self,
+        *,
+        accumulated_text: str,
+        sent_msg_id: str | None,
+        last_update: float,
+        interval_s: float,
+        adapter: ChannelAdapter,
+        msg: InboundMessage,
+        base_ch: str,
+    ) -> tuple[str | None, float]:
+        now = time.monotonic()
+        if not accumulated_text or (now - last_update) < interval_s:
+            return sent_msg_id, last_update
+
+        formatted = get_markdown_adapter(base_ch).format_text(accumulated_text)
+        if sent_msg_id is None:
+            sent_msg_id = await adapter.send(
+                OutboundMessage(
+                    channel=msg.channel,
+                    recipient_id=msg.sender_id,
+                    text=formatted,
+                    thread_id=msg.thread_id,
+                    conversation_id=msg.conversation_id,
+                )
+            )
+        else:
+            await adapter.edit_message(
+                sent_msg_id,
+                msg.conversation_id or msg.sender_id,
+                formatted,
+                msg.thread_id,
+            )
+        return sent_msg_id, now
+
+    async def _send_streaming_error(
+        self, *, adapter: ChannelAdapter, msg: InboundMessage
+    ) -> None:
+        await adapter.send(
+            OutboundMessage(
+                channel=msg.channel,
+                recipient_id=msg.sender_id,
+                text="Sorry, I couldn't process your message right now.",
+                thread_id=msg.thread_id,
+                conversation_id=msg.conversation_id,
+            )
+        )
+
+    async def _finalize_streamed_message(
+        self,
+        *,
+        accumulated_text: str,
+        sent_msg_id: str | None,
+        adapter: ChannelAdapter,
+        msg: InboundMessage,
+        base_ch: str,
+        final_event: A2AStreamEvent | None,
+    ) -> None:
+        formatted = get_markdown_adapter(base_ch).format_text(accumulated_text)
         if sent_msg_id is not None:
             await adapter.edit_message(
                 sent_msg_id,
@@ -373,19 +448,6 @@ class Router:
                     attachments=(final_event.attachments if final_event else []),
                 )
             )
-
-        logger.info(
-            "[%s] streamed response: %d chars, %.0fms",
-            msg.channel,
-            len(accumulated_text),
-            a2a_ms,
-            extra={
-                **log_extra,
-                "a2a_duration_ms": round(a2a_ms, 1),
-                "streaming": True,
-            },
-        )
-        logger.debug("[%s] agent: %s", msg.channel, accumulated_text)
 
     def _get_retry(self, channel: str) -> RetryWithBackoff:
         base_ch = self._base_channel(channel)

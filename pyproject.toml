@@ -50,6 +50,7 @@ lint = [
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.25",
+    "pre-commit>=4.0",
     "respx>=0.22",
     "a2a-gateway[lint]",
 ]
@@ -68,15 +69,18 @@ select = [
     "W",   # pycodestyle warnings
     "I",   # isort
     "C",   # flake8-comprehensions
+    "C901", # mccabe complexity
     "B",   # flake8-bugbear
     "UP",  # pyupgrade
     "RUF", # ruff specific rules
     "SIM", # flake8-simplify
     "T20", # flake8-print (no print() in library code)
+    "PLR0912", # too-many-branches (max 12)
+    "PLR0915", # too-many-statements (max 50)
     "PLR0917", # too-many-positional-params (max 5)
     "PLW1514", # unspecified-encoding (require encoding in open calls)
 ]
-ignore = ["E501", "C901", "RUF001", "UP036", "UP047", "RUF067", "RUF069", "RUF029"]
+ignore = ["E501", "RUF001", "UP036", "UP047", "RUF067", "RUF069", "RUF029"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = ["T20"]
@@ -84,8 +88,13 @@ ignore = ["E501", "C901", "RUF001", "UP036", "UP047", "RUF067", "RUF069", "RUF02
 [tool.ruff.lint.isort]
 known-first-party = ["gateway", "samples"]
 
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
 [tool.ruff.lint.pylint]
 max-positional-args = 5
+max-branches = 12
+max-statements = 50
 
 [tool.ty]
 [tool.ty.environment]

@@ -55,7 +55,12 @@ class SlackAdapter(ChannelAdapter):
             text = event.get("text", "")
             channel_type = event.get("channel_type", "")
             is_group = channel_type in ("channel", "group", "mpim")
-            is_mention = f"<@{self._bot_user_id}>" in text if self._bot_user_id else False
+            is_mention = False
+            if self._bot_user_id:
+                mention = f"<@{self._bot_user_id}>"
+                if mention in text:
+                    is_mention = True
+                    text = text.replace(mention, "").strip()
 
             attachments: list[Attachment] = []
             for f in event.get("files", []):

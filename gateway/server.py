@@ -49,17 +49,49 @@ def create_app(
     config: GatewayConfig,
     custom_channels: list[ChannelAdapter] | None = None,
 ) -> FastAPI:
+    health = _build_health(config)
+    router = _build_router(config, health)
+
+    webhook_adapters: list[ChannelAdapter] = []
+    webhook_adapters.extend(_register_builtin_channels(router, config))
+    webhook_adapters.extend(_register_configured_custom_channels(router, config))
+    webhook_adapters.extend(
+        _register_extra_custom_channels(router, custom_channels or [])
+    )
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        await router.start_all()
+        logger.info(
+            "gateway started — %d channel(s) active, A2A server: %s",
+            len(router.channels),
+            config.a2a_server_url,
+        )
+        yield
+        await router.stop_all()
+
+    app = FastAPI(title="a2a-gateway", lifespan=lifespan)
+
+    for adapter in webhook_adapters:
+        app.include_router(adapter.router)
+
+    mount_push_a2a_routes(app, router, public_base_url=config.public_base_url)
+    _register_health_routes(app, router, health, config)
+
+    return app
+
+
+def _build_router(config: GatewayConfig, health: HealthMonitor | None) -> Router:
     policy_checker = _build_policy_checker(config)
     debounce_cfg = _build_debounce(config)
     chunk_cfg = _build_chunk(config)
     a2a_rate, channel_rates, backoff, backoff_overrides = _build_rate_limiting(config)
-    health = _build_health(config)
     concurrency = _build_concurrency(config)
     typing = _build_typing(config)
     ack_cfg = _build_ack(config)
     a2a_auth = _build_a2a_auth(config)
 
-    router = Router(
+    return Router(
         A2AClient(
             config.a2a_server_url,
             auth=a2a_auth,
@@ -83,7 +115,11 @@ def create_app(
         agent_card_path=config.a2a_agent_card_path,
     )
 
-    webhook_adapters = []
+
+def _register_builtin_channels(
+    router: Router, config: GatewayConfig
+) -> list[ChannelAdapter]:
+    webhook_adapters: list[ChannelAdapter] = []
 
     for acct in config.slack_accounts:
         from gateway.channels.slack import SlackAdapter
@@ -178,6 +214,13 @@ def create_app(
             context_enabled=acct.context_enabled,
         )
 
+    return webhook_adapters
+
+
+def _register_configured_custom_channels(
+    router: Router, config: GatewayConfig
+) -> list[ChannelAdapter]:
+    webhook_adapters: list[ChannelAdapter] = []
     for custom in config.custom_channels:
         if "." not in custom.class_path:
             raise ValueError(
@@ -197,31 +240,26 @@ def create_app(
         router.register(adapter, features=custom.features)
         if hasattr(adapter, "router"):
             webhook_adapters.append(adapter)
+    return webhook_adapters
 
-    if custom_channels:
-        for adapter in custom_channels:
-            router.register(adapter)
-            if hasattr(adapter, "router"):
-                webhook_adapters.append(adapter)
 
-    @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        await router.start_all()
-        logger.info(
-            "gateway started — %d channel(s) active, A2A server: %s",
-            len(router.channels),
-            config.a2a_server_url,
-        )
-        yield
-        await router.stop_all()
+def _register_extra_custom_channels(
+    router: Router, adapters: list[ChannelAdapter]
+) -> list[ChannelAdapter]:
+    webhook_adapters: list[ChannelAdapter] = []
+    for adapter in adapters:
+        router.register(adapter)
+        if hasattr(adapter, "router"):
+            webhook_adapters.append(adapter)
+    return webhook_adapters
 
-    app = FastAPI(title="a2a-gateway", lifespan=lifespan)
 
-    for adapter in webhook_adapters:
-        app.include_router(adapter.router)
-
-    mount_push_a2a_routes(app, router, public_base_url=config.public_base_url)
-
+def _register_health_routes(
+    app: FastAPI,
+    router: Router,
+    health: HealthMonitor | None,
+    config: GatewayConfig,
+) -> None:
     @app.get("/live")
     async def live() -> dict[str, str]:
         return {"status": "ok"}
@@ -252,8 +290,6 @@ def create_app(
                 "supported_content_types": caps.supported_content_types,
             }
         return base
-
-    return app
 
 
 def _build_a2a_auth(config: GatewayConfig) -> AuthProvider | None:

@@ -88,8 +88,9 @@ class _InboundHandler(AsyncMessage):
 class EmailAdapter(ChannelAdapter):
     channel_type = "email"
 
-    def __init__(  # noqa: PLR0917
+    def __init__(
         self,
+        *,
         listen_host: str = "localhost",
         listen_port: int = 1025,
         smtp_host: str = "localhost",
