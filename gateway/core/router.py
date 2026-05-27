@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 
 from gateway.core.a2a_client import A2AClient, A2AResponse, A2AStreamEvent
@@ -105,6 +106,9 @@ class Router:
             self._debouncer = Debouncer(debounce_config, self._handle_inner)
 
         self._context_injector = ChannelContextInjector()
+        # Per-(channel, sender) sliding-window count of enrollment
+        # attempts; values are (window_start_monotonic, count).
+        self._enroll_buckets: dict[tuple[str, str], tuple[float, int]] = {}
 
     @property
     def user_resolver(self) -> UserResolver:
@@ -203,18 +207,58 @@ class Router:
     # enrollment handshake. Case-insensitive match; surrounding
     # whitespace tolerated.
     _ENROLLMENT_PREFIX = "connect "
+    # Per-sender rate limit on enrollment attempts. Prevents abuse where
+    # a bot spams ``connect <random>`` to probe for valid tokens.
+    _ENROLLMENT_RATE_WINDOW_S = 60.0
+    _ENROLLMENT_RATE_MAX = 5
+
+    # Tokens produced by ``secrets.token_urlsafe(24)`` use only
+    # [A-Za-z0-9_-]. We refuse to treat a message as enrollment unless
+    # what follows ``connect `` is exactly one token-shaped word. This
+    # avoids hijacking real messages like "connect to the database"
+    # for linked users in multitenant mode.
+    _TOKEN_SHAPE = re.compile(r"^[A-Za-z0-9_-]{16,}$")
 
     def _extract_enrollment_token(self, msg: InboundMessage) -> str | None:
         """Return the token from a ``connect <token>`` message, or None
-        if the message doesn't look like an enrollment attempt."""
+        if the message doesn't look like an enrollment attempt.
+
+        We require: the prefix matches, exactly one whitespace-separated
+        word follows, and that word looks like a token (URL-safe charset,
+        min 16 chars). Anything else falls through to the normal
+        pipeline so regular messages starting with "connect" still work.
+        """
         text = msg.text.strip() if msg.text else ""
         prefix = self._ENROLLMENT_PREFIX
         if len(text) < len(prefix) + 1:
             return None
         if text[: len(prefix)].lower() != prefix:
             return None
-        token = text[len(prefix):].strip()
-        return token or None
+        rest = text[len(prefix):].strip()
+        # Exactly one word — extra words mean this is a plain message,
+        # not an enrollment attempt.
+        words = rest.split()
+        if len(words) != 1:
+            return None
+        candidate = words[0]
+        if not self._TOKEN_SHAPE.match(candidate):
+            return None
+        return candidate
+
+    def _enroll_rate_check(self, msg: InboundMessage) -> bool:
+        """Sliding 1-minute window per (channel, sender). True ⇒ allowed,
+        False ⇒ rate-limited and the caller should refuse with a
+        message instead of touching the store."""
+        key = (msg.channel, msg.sender_id)
+        now = time.monotonic()
+        window_start, count = self._enroll_buckets.get(key, (now, 0))
+        if now - window_start >= self._ENROLLMENT_RATE_WINDOW_S:
+            window_start, count = now, 0
+        if count >= self._ENROLLMENT_RATE_MAX:
+            self._enroll_buckets[key] = (window_start, count)
+            return False
+        self._enroll_buckets[key] = (window_start, count + 1)
+        return True
 
     async def _maybe_consume_enrollment(self, msg: InboundMessage) -> bool:
         """If this message looks like ``connect <token>``, consume the
@@ -234,6 +278,16 @@ class Router:
         if msg.is_group:
             await self._safe_reply(
                 adapter, msg, "Please link from a direct chat, not a group."
+            )
+            return True
+        if not self._enroll_rate_check(msg):
+            logger.info(
+                "enrollment rate-limited for %s/%s", msg.channel, msg.sender_id
+            )
+            await self._safe_reply(
+                adapter,
+                msg,
+                "Too many link attempts. Please wait a minute and try again.",
             )
             return True
         await self._do_enrollment(link_store, adapter, msg, token)

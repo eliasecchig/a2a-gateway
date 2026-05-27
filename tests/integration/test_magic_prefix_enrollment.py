@@ -203,6 +203,76 @@ async def test_normal_message_still_routes_to_a2a(store_and_resolver):
 
 
 @pytest.mark.asyncio
+@respx.mock
+async def test_connect_with_real_text_falls_through_to_a2a(store_and_resolver):
+    """A linked user typing 'connect to the database please' is NOT an
+    enrollment attempt — it should reach A2A like any other message
+    (regression test for the magic-prefix false-positive concern)."""
+    store, resolver = store_and_resolver
+    router, client = _make_router(resolver)
+    adapter = MockAdapter(channel_name="slack")
+    router.register(adapter)
+    a2a_route = respx.post(A2A_URL).mock(return_value=Response(200, json=_a2a_ok()))
+
+    # Pre-link alice.
+    m = await store.mint_token("alice", "slack", 600)
+    await store.upsert_link(await store.consume_token(m.token), chat_id="U-alice")
+
+    for text in [
+        "connect to the database please",
+        "connect me",
+        "connect ABC DEF",  # two-word "token" — not enrollment
+        "connect short",    # too short to be a real token
+    ]:
+        await router._handle_inner(
+            InboundMessage(
+                channel="slack",
+                sender_id="U-alice",
+                sender_name="Alice",
+                text=text,
+                conversation_id="U-alice",
+            )
+        )
+
+    # All four messages reached A2A; none were intercepted.
+    assert a2a_route.call_count == 4
+    # And no enrollment-confirmation replies were sent.
+    assert not any("Linked" in m.text for m in adapter.sent)
+    await client.close()
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_enrollment_is_rate_limited_per_sender(store_and_resolver):
+    """Beyond the per-minute cap, further `connect <token>` attempts
+    get a 'too many attempts' reply and do NOT touch the store."""
+    _store, resolver = store_and_resolver
+    router, client = _make_router(resolver)
+    adapter = MockAdapter(channel_name="slack")
+    router.register(adapter)
+    respx.post(A2A_URL).mock(return_value=Response(200, json=_a2a_ok()))
+
+    bogus = "A" * 32  # token-shaped but not a real token
+    # Send max + 2 attempts. None will succeed (token is bogus); we just
+    # want to confirm the rate limiter kicks in past the max.
+    for _ in range(router._ENROLLMENT_RATE_MAX + 2):
+        await router._handle_inner(
+            InboundMessage(
+                channel="slack",
+                sender_id="U-spam",
+                sender_name="S",
+                text=f"connect {bogus}",
+                conversation_id="U-spam",
+            )
+        )
+
+    # Last 2 attempts should have gotten the rate-limit reply.
+    rate_replies = [m for m in adapter.sent if "Too many" in m.text]
+    assert len(rate_replies) == 2
+    await client.close()
+
+
+@pytest.mark.asyncio
 async def test_connect_prefix_is_noop_in_single_user_mode():
     """In single-user mode (IdentityResolver, no link store), a message
     starting with ``connect`` should NOT be intercepted — it's just

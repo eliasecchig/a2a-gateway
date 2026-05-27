@@ -125,9 +125,14 @@ def build_links_router(
                     f"(available: {registered})"
                 ),
             )
+        # Use the RESOLVED adapter name (e.g. "slack:workspace_a") not
+        # the user-supplied path segment ("slack"). Otherwise a
+        # prefix-fallback would mint tokens whose channel is the bare
+        # type while inbound messages arrive on the multi-account name,
+        # causing the lookup to miss.
         token = await store.mint_token(
             a2a_user_id=body.a2a_user_id,
-            channel=channel,
+            channel=adapter.name,
             ttl_seconds=token_ttl_seconds,
             display_name=body.display_name,
         )

@@ -183,6 +183,14 @@ channel naturally offers:
   The Router sniffs the prefix before identity resolution and consumes
   the token. No adapter changes required.
 
+  Real messages like `connect to the database` or `connect us!` are
+  NOT intercepted: the magic-prefix handler only triggers when exactly
+  one token-shaped word (URL-safe characters, ≥16 chars) follows
+  `connect`. Anything else falls through to the agent as normal.
+
+  Per-sender rate-limited to 5 attempts per minute so a bot can't
+  brute-force tokens by spamming `connect <random>`.
+
 | Channel | Deep link returned by `/admin/v1/links/{channel}/token` | User-facing handshake |
 |---|---|---|
 | Telegram | `https://t.me/{bot}?start={token}` | tap link → app auto-sends `/start <token>` |

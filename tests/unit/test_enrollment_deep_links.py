@@ -61,3 +61,15 @@ def test_email_returns_mailto():
 def test_email_omits_link_with_invalid_address():
     a = EmailAdapter(from_address="not-an-email")
     assert a.enrollment_deep_link("tok-xyz") is None
+
+
+def test_email_handles_rfc5322_display_name():
+    """from_address may be 'Agent <bot@example.com>'; the deep link
+    should still target the bare address, not the display name form."""
+    a = EmailAdapter(from_address="Agent Bot <bot@example.com>")
+    link = a.enrollment_deep_link("tok-xyz")
+    assert link is not None
+    assert link.startswith("mailto:bot@example.com?")
+    assert "Agent" not in link
+    assert "<" not in link
+    assert ">" not in link

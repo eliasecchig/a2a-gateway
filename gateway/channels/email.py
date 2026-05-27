@@ -228,9 +228,9 @@ class EmailAdapter(ChannelAdapter):
     def enrollment_deep_link(self, token: str) -> str | None:
         # mailto: link the user can tap on a desktop client; pre-fills
         # `connect <token>` so the router's magic-prefix handler picks
-        # it up on receipt. The displayed name may include "<>" wrappers
-        # so we strip them.
-        addr = self._from_address.strip(" <>")
+        # it up on receipt. Use parseaddr so we handle full RFC 5322
+        # forms like 'Display Name <agent@example.com>' correctly.
+        _, addr = email_lib.utils.parseaddr(self._from_address)
         if not addr or "@" not in addr:
             return None
         from urllib.parse import quote
