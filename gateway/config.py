@@ -181,6 +181,24 @@ class ConcurrencyConfig:
 @dataclass
 class SessionConfig:
     max_entries: int = 10_000
+    store: str = "memory"  # "memory" | "db"
+    db_retention_days: int = 30
+
+
+@dataclass
+class DatabaseConfig:
+    url: str = ""  # empty → resolve via env DATABASE_URL → DEFAULT_SQLITE_URL
+    echo: bool = False
+    pool_size: int = 5
+    auto_create: bool = True  # create_all on startup if no Alembic version table
+
+
+@dataclass
+class MultitenantConfig:
+    enabled: bool = False
+    admin_token: str = ""
+    enrollment_url: str = ""
+    token_ttl_seconds: int = 600  # 10 min
 
 
 @dataclass
@@ -246,6 +264,8 @@ class GatewayConfig:
     session: SessionConfig = field(default_factory=SessionConfig)
     concurrency: ConcurrencyConfig = field(default_factory=ConcurrencyConfig)
     streaming: StreamingConfig = field(default_factory=StreamingConfig)
+    database: DatabaseConfig = field(default_factory=DatabaseConfig)
+    multitenant: MultitenantConfig = field(default_factory=MultitenantConfig)
 
     group_policies: GroupPoliciesConfig | None = None
     logging: LoggingConfig | None = None
@@ -295,6 +315,8 @@ def load_config(path: str | Path = "config.yaml") -> GatewayConfig:
         session=_build_with_defaults(SessionConfig, raw.get("session")),
         concurrency=_build_with_defaults(ConcurrencyConfig, raw.get("concurrency")),
         streaming=_build_with_defaults(StreamingConfig, raw.get("streaming")),
+        database=_build_with_defaults(DatabaseConfig, raw.get("database")),
+        multitenant=_build_with_defaults(MultitenantConfig, raw.get("multitenant")),
         group_policies=_parse_group_policies(raw.get("group_policies")),
         logging=_parse_logging(raw.get("logging")),
         typing=_build_optional(TypingConfig, raw.get("typing")),
@@ -329,6 +351,7 @@ def _apply_env_fallbacks(cfg: GatewayConfig) -> None:
             raise ValueError(f"PORT must be an integer, got: {val!r}") from None
     if val := env("GATEWAY_PUBLIC_BASE_URL"):
         cfg.public_base_url = val
+    _apply_multitenant_env(cfg, env)
 
     _apply_channel_env_fallbacks(cfg)
 
@@ -390,6 +413,18 @@ def _apply_channel_env_fallbacks(cfg: GatewayConfig) -> None:
                 smtp_password=env("EMAIL_SMTP_PASSWORD", ""),
             )
         ]
+
+
+def _apply_multitenant_env(cfg: GatewayConfig, env) -> None:
+    if val := env("DATABASE_URL"):
+        cfg.database.url = val
+    if env("MULTITENANT_MODE", "").lower() in {"1", "true", "yes"}:
+        cfg.multitenant.enabled = True
+    if val := env("GATEWAY_ADMIN_TOKEN"):
+        cfg.multitenant.admin_token = val
+        cfg.multitenant.enabled = True
+    if val := env("GATEWAY_ENROLLMENT_URL"):
+        cfg.multitenant.enrollment_url = val
 
 
 def _safe_int(val: str, name: str) -> int:
