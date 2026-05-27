@@ -18,6 +18,15 @@ This is the recommended approach for Docker and CI. Set only the variables you n
 | `A2A_AUTH_TOKEN` | - | Static bearer token (when `A2A_AUTH=token`) |
 | `GATEWAY_PUBLIC_BASE_URL` | - | Public base URL the gateway is reachable at (e.g. `https://gw.example.com`). When set, the [push agent card](push-api.md) advertises absolute URLs in `supportedInterfaces`; otherwise relative URLs are used. |
 
+**Multitenancy** (opt-in — see [multitenancy.md](multitenancy.md)):
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `MULTITENANT_MODE` | `false` | Set to `true` to enable per-user link store and identity propagation |
+| `GATEWAY_ADMIN_TOKEN` | - | Required to mint enrollment tokens via `/admin/links`. Setting this implies `MULTITENANT_MODE=true`. |
+| `GATEWAY_ENROLLMENT_URL` | - | URL shown to unlinked users when they message the bot |
+| `DATABASE_URL` | `sqlite+aiosqlite:///./gateway.db` | SQLAlchemy URL. Default SQLite needs no infra. Use `postgresql+asyncpg://...` for production (requires `pip install a2a-gateway[postgres]`). |
+
 **Slack:**
 
 | Variable | Description |

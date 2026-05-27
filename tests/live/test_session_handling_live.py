@@ -105,8 +105,8 @@ class TestSessionHandlingLive:
             assert sent_calls[1]["context_id"] is None
 
             # Each thread now has its own context_id from the agent.
-            ctx_a = router._session_store.get("test:C-threads:T-A").context_id
-            ctx_b = router._session_store.get("test:C-threads:T-B").context_id
+            ctx_a = (await router._session_store.get("test:C-threads:T-A")).context_id
+            ctx_b = (await router._session_store.get("test:C-threads:T-B")).context_id
             assert ctx_a and ctx_b
             assert ctx_a != ctx_b
 
@@ -172,7 +172,7 @@ class TestSessionHandlingLive:
             await executor.execute(ctx_mock, AsyncMock())
 
             # Push bound the context against the destination's session key.
-            assert router._session_store.get("test:C-push").context_id == "ctx-from-agent"
+            assert (await router._session_store.get("test:C-push")).context_id == "ctx-from-agent"
 
             # User's reply on the same conversation must carry ctx-from-agent
             # to the A2A server.

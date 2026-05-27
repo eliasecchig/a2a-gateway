@@ -18,7 +18,8 @@ from unittest.mock import patch
 
 import pytest
 
-from gateway.core.session import SessionStore, session_key_for
+from gateway.core.session import InMemorySessionStore as SessionStore
+from gateway.core.session import session_key_for
 from gateway.core.types import InboundMessage
 
 
@@ -61,81 +62,81 @@ class TestSessionKeyFor:
 
 
 class TestSessionStore:
-    def test_get_creates_new_session(self):
+    async def test_get_creates_new_session(self):
         store = SessionStore()
-        session = store.get("key1")
+        session = await store.get("key1")
         assert session.context_id is None
         assert store.active_count == 1
 
-    def test_get_returns_existing_session(self):
+    async def test_get_returns_existing_session(self):
         store = SessionStore()
-        s1 = store.get("key1")
+        s1 = await store.get("key1")
         s1.context_id = "ctx-1"
-        s2 = store.get("key1")
+        s2 = await store.get("key1")
         assert s2.context_id == "ctx-1"
         assert store.active_count == 1
 
-    def test_update_sets_fields(self):
+    async def test_update_sets_fields(self):
         store = SessionStore()
-        store.get("key1")
-        store.update("key1", "ctx-1")
-        session = store.get("key1")
+        await store.get("key1")
+        await store.update("key1", "ctx-1")
+        session = await store.get("key1")
         assert session.context_id == "ctx-1"
 
-    def test_update_refreshes_timestamp(self):
+    async def test_update_refreshes_timestamp(self):
         store = SessionStore()
-        session = store.get("key1")
+        session = await store.get("key1")
         old_activity = session.last_activity
         with patch(
             "gateway.core.session.time.monotonic",
             return_value=old_activity + 100,
         ):
-            store.update("key1", "ctx-1")
-        assert store.get("key1").last_activity == old_activity + 100
+            await store.update("key1", "ctx-1")
+        assert (await store.get("key1")).last_activity == old_activity + 100
 
-    def test_touch_refreshes_timestamp(self):
+    async def test_touch_refreshes_timestamp(self):
         store = SessionStore()
-        session = store.get("key1")
+        session = await store.get("key1")
         old_activity = session.last_activity
         with patch(
             "gateway.core.session.time.monotonic",
             return_value=old_activity + 50,
         ):
-            store.touch("key1")
-        assert store.get("key1").last_activity == old_activity + 50
+            await store.touch("key1")
+        assert (await store.get("key1")).last_activity == old_activity + 50
 
-    def test_touch_nonexistent_is_noop(self):
+    async def test_touch_nonexistent_is_noop(self):
         store = SessionStore()
-        store.touch("nonexistent")
+        await store.touch("nonexistent")
         assert store.active_count == 0
 
-    def test_remove(self):
+    async def test_remove(self):
         store = SessionStore()
-        store.get("key1")
-        store.remove("key1")
+        await store.get("key1")
+        await store.remove("key1")
         assert store.active_count == 0
 
-    def test_remove_nonexistent_is_noop(self):
+    async def test_remove_nonexistent_is_noop(self):
         store = SessionStore()
-        store.remove("nonexistent")
+        await store.remove("nonexistent")
 
-    def test_lru_evicts_oldest_when_cap_reached(self):
+    async def test_lru_evicts_oldest_when_cap_reached(self):
         store = SessionStore(max_entries=3)
-        store.update("a", "ctx-a")
-        store.update("b", "ctx-b")
-        store.update("c", "ctx-c")
-        store.update("d", "ctx-d")  # should evict 'a'
+        await store.update("a", "ctx-a")
+        await store.update("b", "ctx-b")
+        await store.update("c", "ctx-c")
+        await store.update("d", "ctx-d")  # should evict 'a'
         assert store.active_count == 3
         assert "a" not in store._sessions
         assert {"b", "c", "d"} == set(store._sessions.keys())
 
-    def test_get_promotes_to_most_recent(self):
+    async def test_get_promotes_to_most_recent(self):
         store = SessionStore(max_entries=3)
-        store.update("a", "ctx-a")
-        store.update("b", "ctx-b")
-        store.update("c", "ctx-c")
-        _ = store.get("a")  # touch 'a' → becomes MRU
-        store.update("d", "ctx-d")  # should now evict 'b', not 'a'
+        await store.update("a", "ctx-a")
+        await store.update("b", "ctx-b")
+        await store.update("c", "ctx-c")
+        _ = await store.get("a")  # touch 'a' → becomes MRU
+        await store.update("d", "ctx-d")  # should now evict 'b', not 'a'
         assert "a" in store._sessions
         assert "b" not in store._sessions
 

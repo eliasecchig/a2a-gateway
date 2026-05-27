@@ -64,6 +64,12 @@ uv run a2a-gateway --with-agent
 
 The gateway starts on `http://localhost:8000`.
 
+## Single-user vs. multitenant
+
+By default the gateway is **single-user**: one bot, one A2A agent, zero infra beyond the `TELEGRAM_BOT_TOKEN` env var. The simple case above stays simple.
+
+For **multitenant** deployments — one bot serving N users, each linked to a distinct A2A user identity, with proactive notifications via `/push` targeting `a2a_user_id` instead of raw chat IDs — opt in with `MULTITENANT_MODE=true` and set `GATEWAY_ADMIN_TOKEN`. State lives in SQLite by default (zero infra) or any `asyncpg`-compatible Postgres in production. See [docs/multitenancy.md](docs/multitenancy.md).
+
 ## Supported channels
 
 | Channel | Transport | Public URL needed? | Editing | Typing |
