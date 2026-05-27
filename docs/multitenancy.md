@@ -25,7 +25,7 @@ and much larger project — out of scope here.
 ```
 Your app                    Gateway                       Telegram
    │                           │                             │
-   │ POST /admin/links/        │                             │
+   │ POST /admin/v1/links/        │                             │
    │   telegram/token          │                             │
    │   {a2a_user_id: 42}       │                             │
    ├──────────────────────────►│                             │
@@ -107,15 +107,22 @@ Schema is managed by Alembic. The default startup path auto-creates
 tables if missing (`database.auto_create=true`). For production, prefer
 running `alembic upgrade head` explicitly.
 
+> **Migrating from `auto_create` to Alembic.** If you initially deployed
+> with `auto_create=true` and later want Alembic to manage schema
+> changes, run `alembic stamp head` once against the existing DB. That
+> tells Alembic "the schema is already at the latest revision" without
+> trying to re-create tables. From then on, `alembic upgrade head` works
+> normally for incremental migrations.
+
 ## Admin API
 
-Mounted at `/admin/links/*`, auth via `X-Gateway-Admin-Token` header.
+Mounted at `/admin/v1/links/*`, auth via `X-Gateway-Admin-Token` header.
 Disabled (404) unless `multitenant.admin_token` is set.
 
 ### Mint a link token
 
 ```bash
-curl -X POST https://gateway.example.com/admin/links/telegram/token \
+curl -X POST https://gateway.example.com/admin/v1/links/telegram/token \
   -H "X-Gateway-Admin-Token: $GATEWAY_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"a2a_user_id": "user_42", "display_name": "Alice"}'
@@ -138,7 +145,7 @@ yourself with `https://t.me/{your_bot}?start={token}`.
 ### Unlink
 
 ```bash
-curl -X POST https://gateway.example.com/admin/links/telegram/unlink \
+curl -X POST https://gateway.example.com/admin/v1/links/telegram/unlink \
   -H "X-Gateway-Admin-Token: $GATEWAY_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"a2a_user_id": "user_42"}'
@@ -231,7 +238,7 @@ Background sweeps run hourly to purge expired tokens and evict
 ## Limitations in v1
 
 - **Telegram only.** The seam is channel-agnostic but the `/start` deep
-  link and `/admin/links/{channel}/token` are wired for Telegram.
+  link and `/admin/v1/links/{channel}/token` are wired for Telegram.
   Slack/Discord/WhatsApp enrollment requires per-channel handshake
   logic.
 - **Linking is DM-only.** Group chats can be allowed to A2A but cannot

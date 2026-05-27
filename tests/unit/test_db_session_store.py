@@ -92,6 +92,20 @@ async def test_evict_stale_removes_old_rows(store_factory, monkeypatch):
     assert (await store.get("stale")).context_id is None
 
 
+async def test_concurrent_get_for_fresh_key_does_not_race(store_factory):
+    """Two parallel get() calls for the same brand-new key must not
+    collide on a placeholder INSERT (they don't insert anything now)."""
+    import asyncio
+
+    store = await store_factory()
+    a, b = await asyncio.gather(
+        store.get("brand-new"),
+        store.get("brand-new"),
+    )
+    assert a.context_id is None
+    assert b.context_id is None
+
+
 async def test_in_memory_and_db_match_on_basic_contract(db_url):
     """Both stores must satisfy the same contract for the simple
     update→get→remove flow."""

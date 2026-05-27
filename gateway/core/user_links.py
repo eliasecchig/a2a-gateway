@@ -29,6 +29,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from sqlalchemy import and_, delete, select
+from sqlalchemy.exc import IntegrityError
 
 from gateway.core.db import link_tokens, user_links, utcnow
 from gateway.core.identity import ResolvedChat, ResolvedUser
@@ -114,26 +115,48 @@ class UserLinkStore:
         )
 
     async def consume_token(self, token: str) -> TokenClaim:
-        """Atomically mark a token used and return its claim, or raise."""
+        """Atomically mark a token used and return its claim, or raise.
+
+        Implemented as a conditional UPDATE (one statement, atomic on both
+        sqlite and postgres) so two concurrent consumers cannot both
+        succeed. Rowcount tells us whether we won the race; we then SELECT
+        the claim fields for the caller.
+        """
         now = utcnow()
         async with self._sf() as session:
+            # Conditional UPDATE: only flip consumed_at if it's still NULL
+            # AND the token hasn't expired. Whichever transaction commits
+            # first wins; the other sees rowcount=0.
+            from sqlalchemy import update as sa_update
+
+            result = await session.execute(
+                sa_update(link_tokens)
+                .where(link_tokens.c.token == token)
+                .where(link_tokens.c.consumed_at.is_(None))
+                .where(link_tokens.c.expires_at > now)
+                .values(consumed_at=now)
+            )
+            if result.rowcount == 0:
+                # Either the token doesn't exist, was already consumed,
+                # or expired. Disambiguate for a clearer error message.
+                row = (
+                    await session.execute(
+                        select(link_tokens).where(link_tokens.c.token == token)
+                    )
+                ).first()
+                await session.commit()
+                if row is None:
+                    raise TokenInvalid("unknown token")
+                if row.consumed_at is not None:
+                    raise TokenInvalid("token already consumed")
+                raise TokenInvalid("token expired")
             row = (
                 await session.execute(
                     select(link_tokens).where(link_tokens.c.token == token)
                 )
             ).first()
-            if row is None:
-                raise TokenInvalid("unknown token")
-            if row.consumed_at is not None:
-                raise TokenInvalid("token already consumed")
-            if row.expires_at <= now:
-                raise TokenInvalid("token expired")
-            await session.execute(
-                link_tokens.update()
-                .where(link_tokens.c.token == token)
-                .values(consumed_at=now)
-            )
             await session.commit()
+            assert row is not None  # we just won the UPDATE, row must exist
             return TokenClaim(
                 a2a_user_id=row.a2a_user_id,
                 channel=row.channel,
@@ -198,7 +221,16 @@ class UserLinkStore:
                     linked_at=now,
                 )
             )
-            await session.commit()
+            try:
+                await session.commit()
+            except IntegrityError as exc:
+                # Lost a race with another concurrent /start that
+                # acquired the same chat_id for a different user. Surface
+                # a clean error instead of an opaque DB exception.
+                await session.rollback()
+                raise LinkError(
+                    "link conflict: chat is being claimed by another user"
+                ) from exc
         return UserLink(
             a2a_user_id=claim.a2a_user_id,
             channel=claim.channel,

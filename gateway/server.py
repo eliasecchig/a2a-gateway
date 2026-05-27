@@ -48,7 +48,11 @@ from gateway.core.policies import GroupMode, GroupPolicyChecker, GroupPolicyConf
 from gateway.core.push_a2a import mount_push_a2a_routes
 from gateway.core.rate_limit import BackoffConfig, RateLimitConfig
 from gateway.core.router import Router
-from gateway.core.session import DbSessionStore, InMemorySessionStore, SessionStore
+from gateway.core.session import (
+    DbSessionStore,
+    InMemorySessionStore,
+    SessionStoreProtocol,
+)
 from gateway.core.typing_indicator import TypingIndicator
 
 logger = logging.getLogger(__name__)
@@ -416,7 +420,7 @@ def _build_user_resolver(
 
 def _build_session_store(
     config: GatewayConfig, session_factory: Any
-) -> SessionStore:
+) -> SessionStoreProtocol:
     """In single-user mode (and tests) keep the fast in-memory LRU. In
     multitenant mode default to the DB-backed store so contextIds survive
     restarts. Explicit ``session.store`` config overrides either default."""

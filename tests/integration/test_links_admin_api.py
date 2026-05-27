@@ -1,4 +1,4 @@
-"""Integration tests for /admin/links/* endpoints."""
+"""Integration tests for /admin/v1/links/* endpoints."""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ async def test_mint_requires_auth(app_and_store):
     app, _ = app_and_store
     async with await _client(app) as c:
         r = await c.post(
-            "/admin/links/telegram/token", json={"a2a_user_id": "alice"}
+            "/admin/v1/links/telegram/token", json={"a2a_user_id": "alice"}
         )
         assert r.status_code == 401
 
@@ -46,7 +46,7 @@ async def test_mint_with_wrong_token(app_and_store):
     app, _ = app_and_store
     async with await _client(app) as c:
         r = await c.post(
-            "/admin/links/telegram/token",
+            "/admin/v1/links/telegram/token",
             headers={"X-Gateway-Admin-Token": "nope"},
             json={"a2a_user_id": "alice"},
         )
@@ -57,7 +57,7 @@ async def test_mint_success_returns_deep_link(app_and_store):
     app, store = app_and_store
     async with await _client(app) as c:
         r = await c.post(
-            "/admin/links/telegram/token",
+            "/admin/v1/links/telegram/token",
             headers={"X-Gateway-Admin-Token": "sekret"},
             json={"a2a_user_id": "alice", "display_name": "Alice"},
         )
@@ -75,7 +75,7 @@ async def test_unsupported_channel_rejected(app_and_store):
     app, _ = app_and_store
     async with await _client(app) as c:
         r = await c.post(
-            "/admin/links/slack/token",
+            "/admin/v1/links/slack/token",
             headers={"X-Gateway-Admin-Token": "sekret"},
             json={"a2a_user_id": "alice"},
         )
@@ -90,7 +90,7 @@ async def test_unlink_endpoint(app_and_store):
 
     async with await _client(app) as c:
         r = await c.post(
-            "/admin/links/telegram/unlink",
+            "/admin/v1/links/telegram/unlink",
             headers={"X-Gateway-Admin-Token": "sekret"},
             json={"a2a_user_id": "alice"},
         )

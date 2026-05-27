@@ -31,7 +31,7 @@ from gateway.core.user_links import UserLinkStore
 logger = logging.getLogger(__name__)
 
 
-ADMIN_PATH_PREFIX = "/admin/links"
+ADMIN_PATH_PREFIX = "/admin/v1/links"
 
 
 class MintTokenRequest(BaseModel):

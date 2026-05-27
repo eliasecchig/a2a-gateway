@@ -128,6 +128,23 @@ async def test_db_resolver_inbound_outbound(store):
     assert await resolver.resolve_outbound("telegram", "unknown") is None
 
 
+async def test_concurrent_consume_only_one_wins(store):
+    """consume_token must be atomic — two concurrent consumers can't both win."""
+    import asyncio
+
+    m = await store.mint_token("alice", "telegram", 600)
+    results = await asyncio.gather(
+        store.consume_token(m.token),
+        store.consume_token(m.token),
+        return_exceptions=True,
+    )
+    wins = [r for r in results if not isinstance(r, Exception)]
+    losses = [r for r in results if isinstance(r, TokenInvalid)]
+    assert len(wins) == 1, f"exactly one consumer must win; got {results!r}"
+    assert len(losses) == 1
+    assert "already consumed" in str(losses[0])
+
+
 async def test_purge_expired(store):
     m = await store.mint_token("alice", "telegram", ttl_seconds=0)
     await asyncio.sleep(0.001)

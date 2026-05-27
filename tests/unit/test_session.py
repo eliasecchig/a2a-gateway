@@ -149,3 +149,19 @@ class TestSessionStore:
             SessionStore(max_entries=0)
         with pytest.raises(ValueError):
             SessionStore(max_entries=-1)
+
+
+def test_sessionstore_backcompat_alias():
+    """`from gateway.core.session import SessionStore` followed by
+    instantiation must keep working — it's a public-API contract for
+    anyone who imported it before the async refactor."""
+    from gateway.core.session import (
+        InMemorySessionStore,
+    )
+    from gateway.core.session import (
+        SessionStore as Alias,
+    )
+    assert Alias is InMemorySessionStore
+    # Smoke: it instantiates without raising.
+    inst = Alias(max_entries=5)
+    assert inst.active_count == 0

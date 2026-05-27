@@ -37,7 +37,7 @@ from gateway.core.rate_limit import (
 from gateway.core.session import (
     InMemorySessionStore,
     SessionState,
-    SessionStore,
+    SessionStoreProtocol,
     session_key_for,
 )
 from gateway.core.types import Attachment, InboundMessage, OutboundMessage
@@ -60,7 +60,7 @@ class Router:
         backoff_overrides: dict[str, BackoffConfig] | None = None,
         health_monitor: HealthMonitor | None = None,
         session_max_entries: int = 10_000,
-        session_store: SessionStore | None = None,
+        session_store: SessionStoreProtocol | None = None,
         concurrency_limiter: ConcurrencyLimiter | None = None,
         typing_indicator: TypingIndicator | None = None,
         ack_config: dict[str, dict] | None = None,
@@ -73,7 +73,7 @@ class Router:
         self.channels: dict[str, ChannelAdapter] = {}
         self._user_resolver: UserResolver = user_resolver or IdentityResolver()
         self._enrollment_url = enrollment_url
-        self._session_store: SessionStore = session_store or InMemorySessionStore(
+        self._session_store: SessionStoreProtocol = session_store or InMemorySessionStore(
             max_entries=session_max_entries
         )
         self._account_features: dict[str, dict[str, bool]] = {}

@@ -68,7 +68,7 @@ class SessionState:
     last_activity: float = field(default_factory=time.monotonic)
 
 
-class SessionStore(Protocol):
+class SessionStoreProtocol(Protocol):
     """Async session-state interface.
 
     Two implementations: ``InMemorySessionStore`` (default, fast, lost on
@@ -153,7 +153,6 @@ class DbSessionStore:
         from sqlalchemy import select
 
         from gateway.core.db import sessions as sessions_tbl
-        from gateway.core.db import utcnow
 
         async with self._sf() as s:
             row = (
@@ -161,23 +160,17 @@ class DbSessionStore:
                     select(sessions_tbl).where(sessions_tbl.c.session_key == key)
                 )
             ).first()
-            if row is not None:
-                return SessionState(
-                    context_id=row.context_id,
-                    last_activity=time.monotonic(),
-                )
-            # Not present yet — create a placeholder row so reads/writes
-            # share the same identity.
-            await s.execute(
-                sessions_tbl.insert().values(
-                    session_key=key,
-                    context_id=None,
-                    last_activity=utcnow(),
-                )
-            )
-            await s.commit()
-        self._active_count = None
-        return SessionState()
+        if row is None:
+            # Fresh key: return a transient SessionState. We deliberately
+            # do NOT INSERT a placeholder row here; two concurrent get()
+            # calls for the same fresh key would race the INSERT and the
+            # loser would trip the PK unique constraint. ``update()``
+            # below is the only write path and it handles its own upsert.
+            return SessionState()
+        return SessionState(
+            context_id=row.context_id,
+            last_activity=time.monotonic(),
+        )
 
     async def update(self, key: str, context_id: str | None) -> None:
         from sqlalchemy import update as sa_update
@@ -254,3 +247,13 @@ class DbSessionStore:
         # Best-effort, cached. /health is the only caller; precision isn't
         # critical.
         return self._active_count or 0
+
+
+# Back-compat alias: external callers used to do
+#   `from gateway.core.session import SessionStore` and instantiate it.
+# We've split the original sync ``SessionStore`` into an async Protocol
+# (``SessionStoreProtocol``) and a concrete in-memory implementation
+# (``InMemorySessionStore``). Keep ``SessionStore`` resolvable so existing
+# imports don't crash — point it at the concrete class. ``Router``/server
+# code uses ``SessionStoreProtocol`` for typing.
+SessionStore = InMemorySessionStore
