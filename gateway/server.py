@@ -159,23 +159,17 @@ def _mount_links_admin(
             "multitenant mode without a link store; admin API not mounted"
         )
         return
-    # Best-effort: surface the first configured Telegram bot username for
-    # convenient deep-link generation. The adapter may not have resolved it
-    # yet at app-build time; the mint endpoint omits the deep_link in that
-    # case and clients can build it themselves.
-    bot_username = ""
-    telegram_adapter = router.channels.get("telegram")
-    if telegram_adapter is not None and hasattr(telegram_adapter, "bot_username"):
-        bot_username = telegram_adapter.bot_username or ""
-
     from gateway.core.links_api import build_links_router
 
+    # The mint endpoint asks the channel adapter for its deep link at
+    # request time (not now), so per-channel async resolution like
+    # Telegram's bot-username lookup gets the latest value automatically.
     app.include_router(
         build_links_router(
+            router=router,
             store=store,
             admin_token=config.multitenant.admin_token,
             token_ttl_seconds=config.multitenant.token_ttl_seconds,
-            telegram_bot_username=bot_username,
         )
     )
 
@@ -252,6 +246,7 @@ def _register_builtin_channels(
             verify_token=acct.verify_token,
             app_secret=acct.app_secret,
             account_id=acct.account_id,
+            display_phone_number=acct.display_phone_number,
         )
         router.register(
             adapter,

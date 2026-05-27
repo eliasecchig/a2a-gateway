@@ -64,6 +64,14 @@ class TelegramAdapter(ChannelAdapter):
     def supports_editing(self) -> bool:
         return True
 
+    def enrollment_deep_link(self, token: str) -> str | None:
+        # Telegram's "open the app and pre-fill /start <arg>" deep link.
+        # Only useful once we've actually resolved the bot's username
+        # (happens during start()).
+        if not self._bot_username:
+            return None
+        return f"https://t.me/{self._bot_username}?start={token}"
+
     async def start(self) -> None:
         self._app = Application.builder().token(self._bot_token).build()
         self._bot = self._app.bot

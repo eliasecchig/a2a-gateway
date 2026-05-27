@@ -6,9 +6,59 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from gateway.core.channel import ChannelAdapter
 from gateway.core.db import create_all, create_engine, make_session_factory
 from gateway.core.links_api import build_links_router
+from gateway.core.types import OutboundMessage
 from gateway.core.user_links import UserLinkStore
+
+
+class _FakeTelegramAdapter(ChannelAdapter):
+    """Stand-in for TelegramAdapter that returns a deep link without
+    needing the python-telegram-bot machinery."""
+
+    channel_type = "telegram"
+
+    def __init__(self, bot_username: str = "mybot") -> None:
+        super().__init__(account_id="default")
+        self._bot_username = bot_username
+
+    async def start(self) -> None:  # pragma: no cover — never called in tests
+        pass
+
+    async def stop(self) -> None:  # pragma: no cover
+        pass
+
+    async def send(self, message: OutboundMessage) -> str | None:  # pragma: no cover
+        return None
+
+    def enrollment_deep_link(self, token: str) -> str | None:
+        return f"https://t.me/{self._bot_username}?start={token}"
+
+
+class _FakeSlackAdapter(ChannelAdapter):
+    """Stand-in for a channel that supports linking but has no deep link."""
+
+    channel_type = "slack"
+
+    def __init__(self) -> None:
+        super().__init__(account_id="default")
+
+    async def start(self) -> None:  # pragma: no cover
+        pass
+
+    async def stop(self) -> None:  # pragma: no cover
+        pass
+
+    async def send(self, message: OutboundMessage) -> str | None:  # pragma: no cover
+        return None
+
+
+class _FakeRouter:
+    """Minimal Router stand-in for the admin API — only needs ``.channels``."""
+
+    def __init__(self, adapters: list[ChannelAdapter]) -> None:
+        self.channels: dict[str, ChannelAdapter] = {a.name: a for a in adapters}
 
 
 @pytest.fixture
@@ -16,13 +66,14 @@ async def app_and_store(tmp_path):
     engine = create_engine(f"sqlite+aiosqlite:///{tmp_path / 't.db'}")
     await create_all(engine)
     store = UserLinkStore(make_session_factory(engine))
+    fake_router = _FakeRouter([_FakeTelegramAdapter(), _FakeSlackAdapter()])
     app = FastAPI()
     app.include_router(
         build_links_router(
+            router=fake_router,
             store=store,
             admin_token="sekret",
             token_ttl_seconds=600,
-            telegram_bot_username="mybot",
         )
     )
     yield app, store
@@ -71,7 +122,10 @@ async def test_mint_success_returns_deep_link(app_and_store):
     assert claim.display_name == "Alice"
 
 
-async def test_unsupported_channel_rejected(app_and_store):
+async def test_mint_for_channel_without_deep_link_returns_null(app_and_store):
+    """Slack/Discord/etc have no deep link — the response surfaces
+    deep_link=null and clients are expected to tell the user to send
+    ``connect <token>`` in DM."""
     app, _ = app_and_store
     async with await _client(app) as c:
         r = await c.post(
@@ -79,7 +133,23 @@ async def test_unsupported_channel_rejected(app_and_store):
             headers={"X-Gateway-Admin-Token": "sekret"},
             json={"a2a_user_id": "alice"},
         )
+    assert r.status_code == 201
+    body = r.json()
+    assert body["token"]
+    assert body["deep_link"] is None
+
+
+async def test_unregistered_channel_rejected(app_and_store):
+    app, _ = app_and_store
+    async with await _client(app) as c:
+        r = await c.post(
+            "/admin/v1/links/whatsapp/token",  # not registered in this test rig
+            headers={"X-Gateway-Admin-Token": "sekret"},
+            json={"a2a_user_id": "alice"},
+        )
     assert r.status_code == 400
+    detail = r.json().get("detail", "").lower()
+    assert "not registered" in detail
 
 
 async def test_unlink_endpoint(app_and_store):

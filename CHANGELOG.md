@@ -8,11 +8,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- **Multitenant Telegram support.** One bot can now serve N A2A users with
-  per-user enrollment via a `/start <token>` handshake. Opt-in via
+- **Multitenant support for all channels.** One bot on any channel
+  (Telegram, Slack, WhatsApp, Discord, Google Chat, Email, custom) can
+  now serve N A2A users with per-user enrollment. Opt-in via
   `MULTITENANT_MODE=true` + `GATEWAY_ADMIN_TOKEN=...`. State persists in
   SQLite by default (zero infra) or any asyncpg-compatible Postgres
   (`pip install a2a-gateway[postgres]`). See `docs/multitenancy.md`.
+- **Two enrollment handshakes.** Telegram keeps its native `/start <token>`
+  command (triggered by `https://t.me/...?start=<token>` deep links).
+  All other channels use a router-level `connect <token>` magic prefix
+  the user types in a DM — no per-adapter code required. Both refuse
+  linking from group chats.
+- **`ChannelAdapter.enrollment_deep_link(token)`** hook. Channels with
+  platform-native deep links override it (Telegram → `t.me`, WhatsApp →
+  `wa.me`, Email → `mailto:`). Others return `None`, and the admin API
+  surfaces `deep_link: null` so clients can fall back to instructing
+  users to send `connect <token>` manually.
+- `WHATSAPP_DISPLAY_PHONE_NUMBER` env / `display_phone_number:` config
+  field on `WhatsAppAccountConfig` — distinct from `phone_number_id`,
+  used only to generate `wa.me` enrollment deep links.
 - Admin API at `/admin/v1/links/{channel}/token` and `/unlink`, gated by
   the `X-Gateway-Admin-Token` header. Mounted only when the admin token
   is configured.

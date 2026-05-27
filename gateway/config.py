@@ -46,6 +46,11 @@ class WhatsAppAccountConfig:
     verify_token: str = ""
     access_token: str = ""
     phone_number_id: str = ""
+    # Display phone number in E.164 format (no '+', e.g. "14155551234"),
+    # used only for generating wa.me deep links during multitenant
+    # enrollment. Distinct from phone_number_id (a Graph API resource ID).
+    # Optional: omit and the admin API surfaces a null deep_link.
+    display_phone_number: str = ""
     app_secret: str = ""
     context_template: str = ""
     context_enabled: bool = True
@@ -376,6 +381,7 @@ def _apply_channel_env_fallbacks(cfg: GatewayConfig) -> None:
                 enabled=True,
                 access_token=token,
                 phone_number_id=env("WHATSAPP_PHONE_NUMBER_ID", ""),
+                display_phone_number=env("WHATSAPP_DISPLAY_PHONE_NUMBER", ""),
                 verify_token=env("WHATSAPP_VERIFY_TOKEN", ""),
                 app_secret=env("WHATSAPP_APP_SECRET", ""),
             )

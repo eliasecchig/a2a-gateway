@@ -16,17 +16,27 @@
 
 Mounted only when ``cfg.multitenant.enabled`` is True and an admin token
 is configured. Single-user deploys never see these routes.
+
+Channel-agnostic: the route accepts any ``{channel}`` segment as long as
+an adapter by that name is registered on the Router. Each adapter
+contributes its own ``enrollment_deep_link(token)`` formatter (returning
+None when the platform has no native deep link, in which case clients
+should instruct users to send ``connect <token>`` to the bot in DM).
 """
 
 from __future__ import annotations
 
 import logging
 import secrets
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from gateway.core.user_links import UserLinkStore
+
+if TYPE_CHECKING:
+    from gateway.core.router import Router
 
 logger = logging.getLogger(__name__)
 
@@ -66,28 +76,38 @@ def _require_admin(request: Request, admin_token: str) -> None:
         )
 
 
-def _telegram_deep_link(bot_username: str, token: str) -> str | None:
-    if not bot_username:
-        return None
-    return f"https://t.me/{bot_username}?start={token}"
-
-
 def build_links_router(
+    router: Router,
     store: UserLinkStore,
     admin_token: str,
     token_ttl_seconds: int,
-    telegram_bot_username: str = "",
 ) -> APIRouter:
     def _auth(request: Request) -> None:
         _require_admin(request, admin_token)
 
-    router = APIRouter(
+    fastapi_router = APIRouter(
         prefix=ADMIN_PATH_PREFIX,
         tags=["admin-links"],
         dependencies=[Depends(_auth)],
     )
 
-    @router.post(
+    def _resolve_adapter(channel: str):
+        # Accept either the bare channel type ("telegram") or a
+        # multi-account name ("telegram:workspace_a"). The Router's
+        # ``channels`` dict is keyed by ``adapter.name`` which is the
+        # latter form for non-default accounts.
+        adapter = router.channels.get(channel)
+        if adapter is not None:
+            return adapter
+        # Convenience: caller passed "telegram" but only "telegram:foo"
+        # is registered. Pick the first matching one deterministically.
+        prefix = f"{channel}:"
+        for name, adapter in sorted(router.channels.items()):
+            if name == channel or name.startswith(prefix):
+                return adapter
+        return None
+
+    @fastapi_router.post(
         "/{channel}/token",
         response_model=MintTokenResponse,
         status_code=status.HTTP_201_CREATED,
@@ -95,12 +115,15 @@ def build_links_router(
     async def mint_token(
         channel: str, body: MintTokenRequest
     ) -> MintTokenResponse:
-        if channel != "telegram":
-            # v1 only supports telegram; the seam is channel-agnostic but
-            # the deep-link format is platform-specific.
+        adapter = _resolve_adapter(channel)
+        if adapter is None:
+            registered = sorted(router.channels)
             raise HTTPException(
                 status.HTTP_400_BAD_REQUEST,
-                detail=f"channel {channel!r} not supported for linking (v1: telegram only)",
+                detail=(
+                    f"channel {channel!r} is not registered "
+                    f"(available: {registered})"
+                ),
             )
         token = await store.mint_token(
             a2a_user_id=body.a2a_user_id,
@@ -110,11 +133,11 @@ def build_links_router(
         )
         return MintTokenResponse(
             token=token.token,
-            deep_link=_telegram_deep_link(telegram_bot_username, token.token),
+            deep_link=adapter.enrollment_deep_link(token.token),
             expires_at=token.expires_at.isoformat() + "Z",
         )
 
-    @router.post(
+    @fastapi_router.post(
         "/{channel}/unlink",
         response_model=UnlinkResponse,
     )
@@ -124,4 +147,4 @@ def build_links_router(
         removed = await store.unlink(channel=channel, a2a_user_id=body.a2a_user_id)
         return UnlinkResponse(unlinked=removed)
 
-    return router
+    return fastapi_router

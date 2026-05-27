@@ -80,6 +80,18 @@ class ChannelAdapter(ABC):
     ) -> None:
         pass
 
+    def enrollment_deep_link(self, token: str) -> str | None:
+        """Return a URL the user can tap to start the multitenant
+        enrollment handshake — e.g. a t.me deep link for Telegram or a
+        wa.me link for WhatsApp — or None when the channel has no
+        platform-native deep link.
+
+        When None, the admin API surfaces a null ``deep_link`` and clients
+        are expected to instruct the user to send ``connect <token>`` to
+        the bot in a direct chat.
+        """
+        return None
+
     async def dispatch(self, message: InboundMessage) -> None:
         if self.on_message is not None:
             await self.on_message(message)

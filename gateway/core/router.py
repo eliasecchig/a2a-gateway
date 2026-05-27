@@ -42,6 +42,7 @@ from gateway.core.session import (
 )
 from gateway.core.types import Attachment, InboundMessage, OutboundMessage
 from gateway.core.typing_indicator import TypingIndicator
+from gateway.core.user_links import LinkError, TokenInvalid
 
 logger = logging.getLogger(__name__)
 
@@ -197,6 +198,111 @@ class Router:
         msg.a2a_user_id = resolved.a2a_user_id
         return True
 
+    # The magic-prefix users type in channels without native command
+    # support (Slack DM, Discord DM, WhatsApp, email, …) to start the
+    # enrollment handshake. Case-insensitive match; surrounding
+    # whitespace tolerated.
+    _ENROLLMENT_PREFIX = "connect "
+
+    def _extract_enrollment_token(self, msg: InboundMessage) -> str | None:
+        """Return the token from a ``connect <token>`` message, or None
+        if the message doesn't look like an enrollment attempt."""
+        text = msg.text.strip() if msg.text else ""
+        prefix = self._ENROLLMENT_PREFIX
+        if len(text) < len(prefix) + 1:
+            return None
+        if text[: len(prefix)].lower() != prefix:
+            return None
+        token = text[len(prefix):].strip()
+        return token or None
+
+    async def _maybe_consume_enrollment(self, msg: InboundMessage) -> bool:
+        """If this message looks like ``connect <token>``, consume the
+        token and write the link. Returns True iff the pipeline should
+        stop here (either because we linked, or because we surfaced a
+        recognized-but-bad-token error to the user).
+
+        No-op in single-user mode (no link store available).
+        """
+        link_store = getattr(self._user_resolver, "store", None)
+        if link_store is None:
+            return False
+        token = self._extract_enrollment_token(msg)
+        if token is None:
+            return False
+        adapter = self.channels.get(msg.channel)
+        if msg.is_group:
+            await self._safe_reply(
+                adapter, msg, "Please link from a direct chat, not a group."
+            )
+            return True
+        await self._do_enrollment(link_store, adapter, msg, token)
+        return True
+
+    async def _do_enrollment(
+        self,
+        link_store,
+        adapter: ChannelAdapter | None,
+        msg: InboundMessage,
+        token: str,
+    ) -> None:
+        try:
+            claim = await link_store.consume_token(token)
+        except TokenInvalid as exc:
+            logger.info("link token rejected: %s", exc)
+            await self._safe_reply(
+                adapter,
+                msg,
+                "That link is invalid or expired. Please request a new one.",
+            )
+            return
+        except LinkError:
+            logger.exception("link token consume failed")
+            await self._safe_reply(
+                adapter,
+                msg,
+                "Something went wrong linking your account. Please try again.",
+            )
+            return
+        try:
+            link = await link_store.upsert_link(
+                claim,
+                chat_id=msg.sender_id,
+                display_name=msg.sender_name or None,
+            )
+        except LinkError:
+            logger.exception("link upsert failed")
+            await self._safe_reply(
+                adapter,
+                msg,
+                "Something went wrong saving your link. Please try again.",
+            )
+            return
+        name = link.display_name or link.a2a_user_id
+        await self._safe_reply(
+            adapter,
+            msg,
+            f"✅ Linked! You're now connected as {name}. Send any message to chat.",
+        )
+
+    async def _safe_reply(
+        self, adapter: ChannelAdapter | None, msg: InboundMessage, text: str
+    ) -> None:
+        if adapter is None:
+            return
+        try:
+            await adapter.send(
+                OutboundMessage(
+                    channel=msg.channel,
+                    recipient_id=msg.sender_id,
+                    text=text,
+                    thread_id=msg.thread_id,
+                    conversation_id=msg.conversation_id,
+                )
+            )
+        except Exception:
+            logger.exception("enrollment reply send failed")
+
     async def _send_enrollment_prompt(self, msg: InboundMessage) -> None:
         """Reply to an unlinked user with a "go connect your account" hint."""
         adapter = self.channels.get(msg.channel)
@@ -229,11 +335,22 @@ class Router:
     def _base_channel(channel: str) -> str:
         return channel.partition(":")[0]
 
-    async def _handle_inner(self, msg: InboundMessage) -> None:
+    async def _should_continue(self, msg: InboundMessage) -> bool:
+        """Run the pre-pipeline gates: group policy, magic-prefix
+        enrollment, and identity resolution. Returns False if the
+        message has been handled or rejected at this stage."""
         if self._policy and not self._policy.should_process(msg):
-            return
+            return False
+        # Magic-prefix enrollment: if the user typed ``connect <token>``
+        # in a DM and we're in multitenant mode, consume the token and
+        # short-circuit. Channel-agnostic alternative to Telegram's
+        # native /start handler.
+        if await self._maybe_consume_enrollment(msg):
+            return False
+        return await self._resolve_identity(msg)
 
-        if not await self._resolve_identity(msg):
+    async def _handle_inner(self, msg: InboundMessage) -> None:
+        if not await self._should_continue(msg):
             return
 
         session_key = session_key_for(msg)

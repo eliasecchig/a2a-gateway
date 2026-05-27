@@ -39,7 +39,8 @@ This is the recommended approach for Docker and CI. Set only the variables you n
 | Variable | Description |
 |----------|-------------|
 | `WHATSAPP_ACCESS_TOKEN` | Access token (enables WhatsApp) |
-| `WHATSAPP_PHONE_NUMBER_ID` | Phone number ID |
+| `WHATSAPP_PHONE_NUMBER_ID` | Phone number ID (Graph API resource ID) |
+| `WHATSAPP_DISPLAY_PHONE_NUMBER` | Optional. E.164 digits-only number (e.g. `14155551234`), used by multitenant enrollment to generate `wa.me` deep links. |
 | `WHATSAPP_VERIFY_TOKEN` | Webhook verification token |
 | `WHATSAPP_APP_SECRET` | App secret for signature verification (optional) |
 

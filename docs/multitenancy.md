@@ -1,24 +1,32 @@
 # Multitenancy: one bot, many users
 
-By default the gateway is single-user: one Telegram bot, one A2A agent,
-no concept of "who is this human." That's perfect for `docker run -e
-TELEGRAM_BOT_TOKEN=...` and stays that way. This doc describes the
-**opt-in** multitenant mode, where a single Telegram bot serves N users
-and each one maps to a distinct A2A user identity.
+By default the gateway is single-user: one bot (Telegram, Slack,
+WhatsApp, …), one A2A agent, no concept of "who is this human." That's
+perfect for `docker run -e TELEGRAM_BOT_TOKEN=...` and stays that way.
+This doc describes the **opt-in** multitenant mode, where a single bot
+on any supported channel serves N users and each one maps to a distinct
+A2A user identity.
 
 ## When you want this
 
 You have an existing app with its own users (`user_42`, `user_43`, …)
 and you want them to:
 
-- Chat with the agent over Telegram, with the agent knowing which user
-  is talking.
-- Receive proactive notifications from the agent over Telegram, by
-  posting an A2A push that targets `a2a_user_id="user_42"` (instead of a
-  raw `chat_id`).
+- Chat with the agent over their preferred channel — Telegram, Slack,
+  WhatsApp, Discord, Google Chat, Email, or any custom channel — with
+  the agent knowing *which* user is talking, regardless of which channel
+  they used.
+- Receive proactive notifications from the agent, by posting an A2A
+  push that targets `a2a_user_id="user_42"` (instead of a raw
+  `chat_id`). The gateway resolves to whatever channel the user linked.
 
-If instead you want **one Telegram bot per user**, that's a different
-and much larger project — out of scope here.
+The same user can link multiple channels at once (the link table is
+keyed on `(a2a_user_id, channel)`), so user 42 can have both a Slack
+DM *and* a Telegram chat connected to the same agent identity.
+
+If instead you want **one bot per user** (e.g. each user brings their
+own BotFather token), that's a different and much larger project —
+out of scope here.
 
 ## How it works
 
@@ -121,6 +129,12 @@ Disabled (404) unless `multitenant.admin_token` is set.
 
 ### Mint a link token
 
+The `{channel}` segment is whatever you registered the adapter as —
+`telegram`, `slack`, `discord`, `whatsapp`, `email`, `google_chat`, or
+any custom adapter you've plugged in. For multi-account setups you can
+also pass `slack:workspace_a`-style names; passing the bare channel
+type picks the first registered account.
+
 ```bash
 curl -X POST https://gateway.example.com/admin/v1/links/telegram/token \
   -H "X-Gateway-Admin-Token: $GATEWAY_ADMIN_TOKEN" \
@@ -138,9 +152,12 @@ Returns:
 ```
 
 Tokens are single-use and expire after `multitenant.token_ttl_seconds`.
-The `deep_link` is `null` if the gateway hasn't resolved the bot's
-username yet (e.g. immediately after startup); you can construct it
-yourself with `https://t.me/{your_bot}?start={token}`.
+The `deep_link` shape depends on the channel — see
+[Per-channel enrollment](#per-channel-enrollment) below. When the channel
+has no platform-native deep link (Slack, Discord, Google Chat, or
+WhatsApp without a configured display number) `deep_link` is `null` and
+your app should instruct the user to send `connect <token>` to the bot
+in a direct chat.
 
 ### Unlink
 
@@ -151,13 +168,34 @@ curl -X POST https://gateway.example.com/admin/v1/links/telegram/unlink \
   -d '{"a2a_user_id": "user_42"}'
 ```
 
-## The `/start` handshake
+## Per-channel enrollment
 
-When a user taps the deep link, Telegram opens the chat and sends
-`/start <token>`. The gateway:
+Two enrollment patterns are supported. Pick whichever the user's
+channel naturally offers:
+
+- **Native command** — Telegram. The deep link
+  `https://t.me/{bot}?start={token}` triggers a `/start <token>`
+  message in the DM, which the Telegram adapter handles with a
+  dedicated command handler.
+- **Magic prefix** — Slack, Discord, WhatsApp, Email, Google Chat, and
+  any custom adapter. The user types `connect <token>` (case-insensitive,
+  leading/trailing whitespace tolerated) as a plain message in a DM.
+  The Router sniffs the prefix before identity resolution and consumes
+  the token. No adapter changes required.
+
+| Channel | Deep link returned by `/admin/v1/links/{channel}/token` | User-facing handshake |
+|---|---|---|
+| Telegram | `https://t.me/{bot}?start={token}` | tap link → app auto-sends `/start <token>` |
+| WhatsApp | `https://wa.me/{phone}?text=connect%20{token}` *(only when `display_phone_number` is configured; null otherwise)* | tap link → message pre-filled; user hits send |
+| Email | `mailto:{from_address}?subject=connect&body=connect%20{token}` | tap link → mail client opens with body pre-filled |
+| Slack | `null` | user opens DM with the bot and types `connect <token>` |
+| Discord | `null` | user opens DM with the bot and types `connect <token>` |
+| Google Chat | `null` | user opens DM with the bot and types `connect <token>` |
+
+Regardless of which path delivered the token, the gateway then:
 
 1. Validates the token (exists, not consumed, not expired).
-2. Refuses if the chat is a group (linking is per-user-DM only in v1).
+2. Refuses if the chat is a group (linking is per-user-DM only).
 3. Atomically:
    - Removes any other user that previously held this `chat_id`.
    - Removes any previous link for this user (a user can re-link from a
@@ -168,6 +206,16 @@ When a user taps the deep link, Telegram opens the chat and sends
 
 If anything fails the user sees a clear, actionable error
 ("That link is invalid or expired. Please request a new one.").
+
+### WhatsApp setup note
+
+The `wa.me` deep link requires the bot's *display* phone number in
+E.164 format (digits only, no `+`). Set it via
+`WHATSAPP_DISPLAY_PHONE_NUMBER` env or `display_phone_number:` in the
+WhatsApp account config. This is distinct from `phone_number_id` (which
+is a Graph API resource ID, not a phone number). Without it the admin
+API returns `deep_link: null` and you fall back to instructing users to
+send `connect <token>` manually.
 
 ## What the agent sees
 
@@ -235,17 +283,19 @@ drain everyone else's budget.
 Background sweeps run hourly to purge expired tokens and evict
 `sessions` rows older than `session.db_retention_days` (default 30).
 
-## Limitations in v1
+## Limitations
 
-- **Telegram only.** The seam is channel-agnostic but the `/start` deep
-  link and `/admin/v1/links/{channel}/token` are wired for Telegram.
-  Slack/Discord/WhatsApp enrollment requires per-channel handshake
-  logic.
-- **Linking is DM-only.** Group chats can be allowed to A2A but cannot
-  be the target of a `/start` link.
+- **Linking is DM-only.** Group chats can be allowed through to A2A
+  (governed by the existing group-policy config) but cannot be the
+  target of a link — both `/start` (Telegram) and the `connect <token>`
+  magic prefix refuse to write a link from a group context.
 - **No per-user A2A auth.** All traffic to the A2A backend uses the
   gateway's single configured auth. If you need users to call the agent
   *as themselves* (per-user OAuth), that's a separate change.
-- **Single process per Telegram bot.** Horizontal scaling of one bot
-  across multiple gateway replicas needs coordinated long-poll
-  ownership; out of scope.
+- **One process per channel adapter.** Horizontal scaling of a single
+  bot across multiple gateway replicas would need coordinated long-poll
+  / webhook ownership; out of scope.
+- **No OAuth-style "Add to Slack" / "Add to Discord" install flows.**
+  The magic-prefix path covers the v1 use case; an OAuth-based install
+  flow would add convenience but requires per-platform OAuth client
+  configuration.

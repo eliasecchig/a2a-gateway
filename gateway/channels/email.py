@@ -225,6 +225,21 @@ class EmailAdapter(ChannelAdapter):
             return self._from_address.rsplit("@", 1)[1].strip(" >")
         return "localhost"
 
+    def enrollment_deep_link(self, token: str) -> str | None:
+        # mailto: link the user can tap on a desktop client; pre-fills
+        # `connect <token>` so the router's magic-prefix handler picks
+        # it up on receipt. The displayed name may include "<>" wrappers
+        # so we strip them.
+        addr = self._from_address.strip(" <>")
+        if not addr or "@" not in addr:
+            return None
+        from urllib.parse import quote
+
+        return (
+            f"mailto:{addr}?subject={quote('connect')}"
+            f"&body={quote('connect ' + token)}"
+        )
+
     async def start(self) -> None:
         handler = _InboundHandler(self)
         self._controller = Controller(
