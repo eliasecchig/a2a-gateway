@@ -54,6 +54,7 @@ RECIPIENT_KEY = "gateway/recipient_id"
 THREAD_KEY = "gateway/thread_id"
 CONVERSATION_KEY = "gateway/conversation_id"
 CONTEXT_ID_KEY = "gateway/context_id"
+A2A_USER_ID_KEY = "gateway/a2a_user_id"
 
 
 class PushRoutingError(Exception):
@@ -91,7 +92,28 @@ class GatewayPushExecutor(AgentExecutor):
 
         metadata = dict(message.metadata or {})
         channel = _require_string(metadata, CHANNEL_KEY)
-        recipient_id = _require_string(metadata, RECIPIENT_KEY)
+        recipient_id_raw = _optional_string(metadata, RECIPIENT_KEY)
+        a2a_user_id = _optional_string(metadata, A2A_USER_ID_KEY)
+        if recipient_id_raw and a2a_user_id:
+            raise PushRoutingError(
+                f"specify exactly one of {RECIPIENT_KEY!r} or {A2A_USER_ID_KEY!r}, not both"
+            )
+        if not recipient_id_raw and not a2a_user_id:
+            raise PushRoutingError(
+                f"missing routing target: provide {RECIPIENT_KEY!r} or {A2A_USER_ID_KEY!r}"
+            )
+        if a2a_user_id:
+            base_channel = channel.partition(":")[0]
+            resolved = await self._router.user_resolver.resolve_outbound(
+                base_channel, a2a_user_id
+            )
+            if resolved is None:
+                raise PushRoutingError(
+                    f"no linked {base_channel} chat for a2a_user_id={a2a_user_id!r}"
+                )
+            recipient_id = resolved.chat_id
+        else:
+            recipient_id = recipient_id_raw  # type: ignore[assignment]
         thread_id = _optional_string(metadata, THREAD_KEY)
         conversation_id = _optional_string(metadata, CONVERSATION_KEY)
         context_id = _optional_string(metadata, CONTEXT_ID_KEY)
@@ -120,7 +142,7 @@ class GatewayPushExecutor(AgentExecutor):
                 sender_id=recipient_id,
                 thread_id=thread_id,
             )
-            self._router._session_store.update(key, context_id)
+            await self._router._session_store.update(key, context_id)
         try:
             message_id = await adapter.send(outbound)
         except (OSError, httpx.HTTPError, RuntimeError, ValueError) as exc:
@@ -150,9 +172,11 @@ def build_push_agent_card(
             name=f"Send via {name}",
             description=(
                 f"Deliver a message through the {name!r} channel adapter. "
-                f"Set message.metadata[{CHANNEL_KEY!r}] to {name!r} and "
-                f"message.metadata[{RECIPIENT_KEY!r}] to the platform "
-                f"user/chat ID. Optionally set message.metadata[{CONTEXT_ID_KEY!r}] "
+                f"Set message.metadata[{CHANNEL_KEY!r}] to {name!r}, and "
+                f"EITHER message.metadata[{RECIPIENT_KEY!r}] (the raw "
+                f"platform user/chat ID) OR message.metadata[{A2A_USER_ID_KEY!r}] "
+                "(an A2A user id the gateway will resolve to a linked chat). "
+                f"Optionally set message.metadata[{CONTEXT_ID_KEY!r}] "
                 "to bind subsequent inbound replies to the same A2A context."
             ),
             tags=["push", "outbound", name],

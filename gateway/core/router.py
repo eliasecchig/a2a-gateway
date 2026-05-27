@@ -25,6 +25,7 @@ from gateway.core.concurrency import ConcurrencyLimiter
 from gateway.core.context import ChannelContextInjector
 from gateway.core.debounce import DebounceConfig, Debouncer
 from gateway.core.health import HealthMonitor
+from gateway.core.identity import IdentityResolver, UserResolver
 from gateway.core.markdown import get_markdown_adapter
 from gateway.core.policies import GroupPolicyChecker
 from gateway.core.rate_limit import (
@@ -33,7 +34,12 @@ from gateway.core.rate_limit import (
     RateLimiter,
     RetryWithBackoff,
 )
-from gateway.core.session import SessionState, SessionStore, session_key_for
+from gateway.core.session import (
+    InMemorySessionStore,
+    SessionState,
+    SessionStore,
+    session_key_for,
+)
 from gateway.core.types import Attachment, InboundMessage, OutboundMessage
 from gateway.core.typing_indicator import TypingIndicator
 
@@ -54,15 +60,22 @@ class Router:
         backoff_overrides: dict[str, BackoffConfig] | None = None,
         health_monitor: HealthMonitor | None = None,
         session_max_entries: int = 10_000,
+        session_store: SessionStore | None = None,
         concurrency_limiter: ConcurrencyLimiter | None = None,
         typing_indicator: TypingIndicator | None = None,
         ack_config: dict[str, dict] | None = None,
         streaming_update_interval_ms: int | None = None,
         agent_card_path: str = "/.well-known/agent-card.json",
+        user_resolver: UserResolver | None = None,
+        enrollment_url: str = "",
     ) -> None:
         self.a2a = a2a_client
         self.channels: dict[str, ChannelAdapter] = {}
-        self._session_store = SessionStore(max_entries=session_max_entries)
+        self._user_resolver: UserResolver = user_resolver or IdentityResolver()
+        self._enrollment_url = enrollment_url
+        self._session_store: SessionStore = session_store or InMemorySessionStore(
+            max_entries=session_max_entries
+        )
         self._account_features: dict[str, dict[str, bool]] = {}
         self._health = health_monitor
         self._concurrency = concurrency_limiter
@@ -91,6 +104,10 @@ class Router:
             self._debouncer = Debouncer(debounce_config, self._handle_inner)
 
         self._context_injector = ChannelContextInjector()
+
+    @property
+    def user_resolver(self) -> UserResolver:
+        return self._user_resolver
 
     def register(
         self,
@@ -162,6 +179,52 @@ class Router:
             await adapter.stop()
         await self.a2a.close()
 
+    async def _resolve_identity(self, msg: InboundMessage) -> bool:
+        """Resolve the message's sender to an A2A user identity.
+
+        Returns True if processing should continue, False otherwise (in
+        which case an enrollment prompt may have been sent). Sets
+        ``msg.a2a_user_id`` as a side effect. Per-user A2A rate limits,
+        session keying, and outbound metadata all key off the result.
+        """
+        resolved = await self._user_resolver.resolve_inbound(
+            msg.channel, msg.sender_id
+        )
+        if resolved is None:
+            if self._user_resolver.is_required():
+                await self._send_enrollment_prompt(msg)
+            return False
+        msg.a2a_user_id = resolved.a2a_user_id
+        return True
+
+    async def _send_enrollment_prompt(self, msg: InboundMessage) -> None:
+        """Reply to an unlinked user with a "go connect your account" hint."""
+        adapter = self.channels.get(msg.channel)
+        if adapter is None:
+            return
+        if self._enrollment_url:
+            text = (
+                f"Hi! You're not linked to an account yet. "
+                f"Visit {self._enrollment_url} to connect."
+            )
+        else:
+            text = (
+                "Hi! You're not linked to an account yet. "
+                "Please contact your administrator to set up access."
+            )
+        try:
+            await adapter.send(
+                OutboundMessage(
+                    channel=msg.channel,
+                    recipient_id=msg.sender_id,
+                    text=text,
+                    thread_id=msg.thread_id,
+                    conversation_id=msg.conversation_id,
+                )
+            )
+        except Exception:
+            logger.exception("failed to send enrollment prompt")
+
     @staticmethod
     def _base_channel(channel: str) -> str:
         return channel.partition(":")[0]
@@ -170,15 +233,22 @@ class Router:
         if self._policy and not self._policy.should_process(msg):
             return
 
+        if not await self._resolve_identity(msg):
+            return
+
         session_key = session_key_for(msg)
-        session = self._session_store.get(session_key)
+        session = await self._session_store.get(session_key)
         text = self._context_injector.inject(msg.text, msg.channel, session)
         base_ch = self._base_channel(msg.channel)
 
         if self._health:
             self._health.record_heartbeat(msg.channel)
 
-        log_extra = {"channel": msg.channel, "sender_id": msg.sender_id}
+        log_extra = {
+            "channel": msg.channel,
+            "sender_id": msg.sender_id,
+            "a2a_user_id": msg.a2a_user_id,
+        }
         logger.info(
             "[%s] %s: %s",
             msg.channel,
@@ -189,7 +259,7 @@ class Router:
         logger.debug("[%s] user: %s", msg.channel, msg.text)
 
         if self._a2a_limiter:
-            await self._a2a_limiter.acquire()
+            await self._a2a_limiter.acquire(f"{base_ch}:{msg.a2a_user_id}")
 
         adapter = self.channels.get(msg.channel)
         if self._typing and adapter and self._feature_enabled(msg.channel, "typing"):
@@ -231,7 +301,7 @@ class Router:
             return
         resp, a2a_ms = result
 
-        self._session_store.update(session_key, resp.context_id)
+        await self._session_store.update(session_key, resp.context_id)
 
         formatted_text = get_markdown_adapter(base_ch).format_text(resp.text)
 
@@ -314,6 +384,8 @@ class Router:
                 self.a2a.send_message_stream,
                 text=text,
                 context_id=session.context_id,
+                end_user_id=msg.a2a_user_id,
+                channel=self._base_channel(msg.channel),
             ):
                 if event.text:
                     accumulated_text = event.text
@@ -347,7 +419,7 @@ class Router:
             accumulated_text = final_event.text
 
         if final_event:
-            self._session_store.update(session_key, final_event.context_id)
+            await self._session_store.update(session_key, final_event.context_id)
 
         await self._finalize_streamed_message(
             accumulated_text=accumulated_text,
@@ -515,6 +587,8 @@ class Router:
                 self.a2a.send_message,
                 text=text,
                 context_id=session.context_id,
+                end_user_id=msg.a2a_user_id,
+                channel=self._base_channel(msg.channel),
             )
             return resp, (time.monotonic() - t0) * 1000
 

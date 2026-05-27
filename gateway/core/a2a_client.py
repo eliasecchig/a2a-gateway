@@ -101,6 +101,10 @@ def _build_params(
     text: str,
     context_id: str | None,
     task_id: str | None,
+    *,
+    end_user_id: str | None = None,
+    channel: str | None = None,
+    extra_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     params: dict[str, Any] = {
         "message": {
@@ -113,6 +117,15 @@ def _build_params(
         params["message"]["contextId"] = context_id
     if task_id:
         params["message"]["taskId"] = task_id
+    metadata: dict[str, Any] = {}
+    if end_user_id:
+        metadata["gateway/end_user_id"] = end_user_id
+    if channel:
+        metadata["gateway/channel"] = channel
+    if extra_metadata:
+        metadata.update(extra_metadata)
+    if metadata:
+        params["message"]["metadata"] = metadata
     return params
 
 
@@ -158,12 +171,21 @@ class A2AClient:
         text: str,
         context_id: str | None = None,
         task_id: str | None = None,
+        *,
+        end_user_id: str | None = None,
+        channel: str | None = None,
     ) -> A2AResponse:
         payload = {
             "jsonrpc": "2.0",
             "id": next(self._request_id),
             "method": "SendMessage",
-            "params": _build_params(text, context_id, task_id),
+            "params": _build_params(
+                text,
+                context_id,
+                task_id,
+                end_user_id=end_user_id,
+                channel=channel,
+            ),
         }
 
         headers = await self._request_headers()
@@ -181,12 +203,21 @@ class A2AClient:
         text: str,
         context_id: str | None = None,
         task_id: str | None = None,
+        *,
+        end_user_id: str | None = None,
+        channel: str | None = None,
     ) -> AsyncIterator[A2AStreamEvent]:
         payload = {
             "jsonrpc": "2.0",
             "id": next(self._request_id),
             "method": "SendStreamingMessage",
-            "params": _build_params(text, context_id, task_id),
+            "params": _build_params(
+                text,
+                context_id,
+                task_id,
+                end_user_id=end_user_id,
+                channel=channel,
+            ),
         }
 
         headers = await self._request_headers()

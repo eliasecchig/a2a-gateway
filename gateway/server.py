@@ -14,6 +14,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import importlib
 import logging
 from collections.abc import AsyncIterator
@@ -34,12 +36,19 @@ from gateway.core.auth import (
 from gateway.core.channel import ChannelAdapter
 from gateway.core.chunking import ChunkConfig, ChunkMode
 from gateway.core.concurrency import ConcurrencyLimiter
+from gateway.core.db import (
+    create_all,
+    create_engine,
+    make_session_factory,
+)
 from gateway.core.debounce import DebounceConfig
 from gateway.core.health import HealthMonitor
+from gateway.core.identity import IdentityResolver, UserResolver
 from gateway.core.policies import GroupMode, GroupPolicyChecker, GroupPolicyConfig
 from gateway.core.push_a2a import mount_push_a2a_routes
 from gateway.core.rate_limit import BackoffConfig, RateLimitConfig
 from gateway.core.router import Router
+from gateway.core.session import DbSessionStore, InMemorySessionStore, SessionStore
 from gateway.core.typing_indicator import TypingIndicator
 
 logger = logging.getLogger(__name__)
@@ -50,7 +59,23 @@ def create_app(
     custom_channels: list[ChannelAdapter] | None = None,
 ) -> FastAPI:
     health = _build_health(config)
-    router = _build_router(config, health)
+
+    # Build the DB engine eagerly ONLY if some component actually needs
+    # it (multitenant mode or db-backed sessions). Single-user deploys
+    # never touch the DB and shouldn't have to spin one up.
+    needs_db = config.multitenant.enabled or config.session.store == "db"
+    engine = (
+        create_engine(
+            config.database.url or None,
+            echo=config.database.echo,
+            pool_size=config.database.pool_size,
+        )
+        if needs_db
+        else None
+    )
+    session_factory = make_session_factory(engine) if engine is not None else None
+
+    router = _build_router(config, health, session_factory)
 
     webhook_adapters: list[ChannelAdapter] = []
     webhook_adapters.extend(_register_builtin_channels(router, config))
@@ -61,27 +86,101 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        if engine is not None and config.database.auto_create:
+            await create_all(engine)
         await router.start_all()
+        # Background sweep tasks (no-ops in single-user mode).
+        sweep_task: asyncio.Task | None = None
+        if engine is not None:
+            sweep_task = asyncio.create_task(
+                _background_sweeps(router, session_factory),
+                name="gateway-sweeps",
+            )
         logger.info(
             "gateway started — %d channel(s) active, A2A server: %s",
             len(router.channels),
             config.a2a_server_url,
         )
-        yield
-        await router.stop_all()
+        try:
+            yield
+        finally:
+            if sweep_task is not None:
+                sweep_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await sweep_task
+            await router.stop_all()
+            if engine is not None:
+                await engine.dispose()
 
     app = FastAPI(title="a2a-gateway", lifespan=lifespan)
+    # Expose internals for tests + introspection. NOT part of the public
+    # API contract.
+    app.state.gateway_engine = engine
+    app.state.gateway_router = router
 
     for adapter in webhook_adapters:
         app.include_router(adapter.router)
 
     mount_push_a2a_routes(app, router, public_base_url=config.public_base_url)
     _register_health_routes(app, router, health, config)
+    _mount_links_admin(app, router, config)
 
     return app
 
 
-def _build_router(config: GatewayConfig, health: HealthMonitor | None) -> Router:
+def _get_link_store(router: Router):
+    """Return the UserLinkStore if multitenant; None otherwise.
+
+    Avoids leaking DB-backed types into single-user mode by sniffing the
+    resolver attached to the router.
+    """
+    resolver = router.user_resolver
+    return getattr(resolver, "store", None)
+
+
+def _mount_links_admin(
+    app: FastAPI, router: Router, config: GatewayConfig
+) -> None:
+    if not config.multitenant.enabled:
+        return
+    if not config.multitenant.admin_token:
+        logger.warning(
+            "multitenant.enabled=True but admin_token is empty; "
+            "admin link API will NOT be mounted"
+        )
+        return
+    store = _get_link_store(router)
+    if store is None:
+        logger.warning(
+            "multitenant mode without a link store; admin API not mounted"
+        )
+        return
+    # Best-effort: surface the first configured Telegram bot username for
+    # convenient deep-link generation. The adapter may not have resolved it
+    # yet at app-build time; the mint endpoint omits the deep_link in that
+    # case and clients can build it themselves.
+    bot_username = ""
+    telegram_adapter = router.channels.get("telegram")
+    if telegram_adapter is not None and hasattr(telegram_adapter, "bot_username"):
+        bot_username = telegram_adapter.bot_username or ""
+
+    from gateway.core.links_api import build_links_router
+
+    app.include_router(
+        build_links_router(
+            store=store,
+            admin_token=config.multitenant.admin_token,
+            token_ttl_seconds=config.multitenant.token_ttl_seconds,
+            telegram_bot_username=bot_username,
+        )
+    )
+
+
+def _build_router(
+    config: GatewayConfig,
+    health: HealthMonitor | None,
+    session_factory: Any = None,
+) -> Router:
     policy_checker = _build_policy_checker(config)
     debounce_cfg = _build_debounce(config)
     chunk_cfg = _build_chunk(config)
@@ -90,6 +189,8 @@ def _build_router(config: GatewayConfig, health: HealthMonitor | None) -> Router
     typing = _build_typing(config)
     ack_cfg = _build_ack(config)
     a2a_auth = _build_a2a_auth(config)
+    user_resolver = _build_user_resolver(config, session_factory)
+    session_store = _build_session_store(config, session_factory)
 
     return Router(
         A2AClient(
@@ -109,6 +210,9 @@ def _build_router(config: GatewayConfig, health: HealthMonitor | None) -> Router
         concurrency_limiter=concurrency,
         typing_indicator=typing,
         ack_config=ack_cfg,
+        user_resolver=user_resolver,
+        enrollment_url=config.multitenant.enrollment_url,
+        session_store=session_store,
         streaming_update_interval_ms=(
             config.streaming.update_interval_ms if config.streaming.enabled else None
         ),
@@ -189,6 +293,7 @@ def _register_builtin_channels(
             TelegramAdapter(
                 bot_token=acct.bot_token,
                 account_id=acct.account_id,
+                link_store=_get_link_store(router),
             ),
             features=acct.features,
             context_template=acct.context_template,
@@ -290,6 +395,84 @@ def _register_health_routes(
                 "supported_content_types": caps.supported_content_types,
             }
         return base
+
+
+def _build_user_resolver(
+    config: GatewayConfig, session_factory: Any
+) -> UserResolver:
+    """Single-user mode → IdentityResolver. Multitenant → DbUserResolver."""
+    if not config.multitenant.enabled:
+        return IdentityResolver()
+    # Imported here to avoid a hard dependency when single-user mode is used
+    # without a populated DB.
+    from gateway.core.user_links import DbUserResolver
+
+    if session_factory is None:
+        raise RuntimeError(
+            "multitenant mode requires a DB session factory; check database config"
+        )
+    return DbUserResolver(session_factory)
+
+
+def _build_session_store(
+    config: GatewayConfig, session_factory: Any
+) -> SessionStore:
+    """In single-user mode (and tests) keep the fast in-memory LRU. In
+    multitenant mode default to the DB-backed store so contextIds survive
+    restarts. Explicit ``session.store`` config overrides either default."""
+    store = config.session.store
+    if not store:
+        store = "db" if config.multitenant.enabled else "memory"
+    if store == "memory":
+        return InMemorySessionStore(max_entries=config.session.max_entries)
+    if store == "db":
+        if session_factory is None:
+            raise RuntimeError("session.store='db' requires a database")
+        return DbSessionStore(
+            session_factory, retention_days=config.session.db_retention_days
+        )
+    raise ValueError(f"unknown session.store: {store!r}")
+
+
+async def _background_sweeps(router: Router, session_factory: Any) -> None:
+    """Periodic cleanup of expired link tokens and stale session rows.
+
+    Runs forever (hourly) until cancelled at shutdown. Failures are logged
+    and swallowed so a single bad sweep doesn't kill the loop.
+    """
+    from gateway.core.session import DbSessionStore
+    from gateway.core.user_links import UserLinkStore
+
+    link_store: UserLinkStore | None = None
+    resolver = router.user_resolver
+    if hasattr(resolver, "store"):
+        link_store = resolver.store
+
+    session_store = router._session_store
+    db_session_store: DbSessionStore | None = (
+        session_store if isinstance(session_store, DbSessionStore) else None
+    )
+
+    SWEEP_INTERVAL_S = 3600
+    try:
+        while True:
+            await asyncio.sleep(SWEEP_INTERVAL_S)
+            if link_store is not None:
+                try:
+                    purged = await link_store.purge_expired_tokens()
+                    if purged:
+                        logger.info("sweep: purged %d expired link tokens", purged)
+                except Exception:
+                    logger.exception("sweep: link-token purge failed")
+            if db_session_store is not None:
+                try:
+                    evicted = await db_session_store.evict_stale()
+                    if evicted:
+                        logger.info("sweep: evicted %d stale sessions", evicted)
+                except Exception:
+                    logger.exception("sweep: session eviction failed")
+    except asyncio.CancelledError:
+        return
 
 
 def _build_a2a_auth(config: GatewayConfig) -> AuthProvider | None:

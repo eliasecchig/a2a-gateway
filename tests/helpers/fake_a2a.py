@@ -1,7 +1,26 @@
 from __future__ import annotations
 
+import json
+
 import respx
 from httpx import Response
+
+
+def captured_a2a_metadata(route: respx.Route) -> dict:
+    """Inspect the most recent JSON-RPC request hitting ``route`` and return
+    the message.metadata dict (or {} if none was sent)."""
+    if not route.calls:
+        return {}
+    last = route.calls.last
+    if last is None:
+        return {}
+    payload = json.loads(last.request.content)
+    return (
+        payload.get("params", {})
+        .get("message", {})
+        .get("metadata", {})
+        or {}
+    )
 
 
 def mock_a2a_success(
