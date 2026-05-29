@@ -66,13 +66,12 @@ def echo_agent():
 
 @dataclass
 class LiveStack:
-    """A live multitenant test stack: real adapter + real A2A client +
-    sqlite-backed user resolver, with every A2A call recorded."""
+    """Live multitenant test stack with all A2A calls recorded."""
 
     router: Router
     store: UserLinkStore
     adapter: ChannelAdapter
-    sent_calls: list[dict]
+    sent_calls: list[dict[str, str | bool | None]]
     engine: AsyncEngine
     client: A2AClient
 
@@ -81,7 +80,9 @@ class LiveStack:
         await self.engine.dispose()
 
 
-def _wrap_recording(client: A2AClient, sent_calls: list[dict]) -> None:
+def _wrap_recording(
+    client: A2AClient, sent_calls: list[dict[str, str | bool | None]]
+) -> None:
     """Record what the gateway forwards to A2A on both call paths."""
     orig_send = client.send_message
     orig_stream = client.send_message_stream
@@ -132,7 +133,10 @@ def _wrap_recording(client: A2AClient, sent_calls: list[dict]) -> None:
 
 
 async def build_multitenant_stack(
-    echo_agent_url: str, adapter: ChannelAdapter, db_path, **router_kwargs
+    echo_agent_url: str,
+    adapter: ChannelAdapter,
+    db_path: str | Path,
+    **router_kwargs: object,
 ) -> LiveStack:
     """Build a multitenant Router around `adapter`, backed by a tmp sqlite DB."""
     engine = create_engine(f"sqlite+aiosqlite:///{db_path}")
@@ -141,7 +145,7 @@ async def build_multitenant_stack(
     resolver = DbUserResolver(session_factory)
 
     client = A2AClient(echo_agent_url)
-    sent_calls: list[dict] = []
+    sent_calls: list[dict[str, str | bool | None]] = []
     _wrap_recording(client, sent_calls)
 
     router = Router(
