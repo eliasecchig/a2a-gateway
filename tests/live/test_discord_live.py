@@ -13,14 +13,23 @@ Requires env vars:
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+from datetime import datetime
+from pathlib import Path
 
 import discord
 import pytest
+from discord.utils import utcnow
 
 from gateway.channels.discord import DiscordAdapter
 from gateway.core.chunking import ChunkConfig
 from gateway.core.types import InboundMessage
-from tests.live.conftest import build_multitenant_stack, require_env, seed_link
+from tests.live.conftest import (
+    LiveStack,
+    build_multitenant_stack,
+    require_env,
+    seed_link,
+)
 
 A2A_USER = "live-user"
 LINKED_SENDER = "live-sender-1"
@@ -45,16 +54,24 @@ def _inbound(channel_id: str, sender_id: str, text: str) -> InboundMessage:
     )
 
 
-async def _channel_history(adapter: DiscordAdapter, channel_id: int, limit: int = 20):
+async def _channel_history(
+    adapter: DiscordAdapter,
+    channel_id: int,
+    *,
+    after: datetime | None = None,
+    limit: int = 30,
+) -> list[discord.Message]:
     channel = adapter._client.get_channel(channel_id)
     assert channel and isinstance(channel, discord.abc.Messageable)
-    return [m async for m in channel.history(limit=limit)]
+    return [m async for m in channel.history(limit=limit, after=after)]
 
 
 @pytest.mark.live
 class TestDiscordMultitenantLive:
     @pytest.fixture
-    async def stack_env(self, echo_agent: str, tmp_path):
+    async def stack_env(
+        self, echo_agent: str, tmp_path: Path
+    ) -> AsyncIterator[tuple[LiveStack, dict[str, str]]]:
         env = require_env("DISCORD_BOT_TOKEN", "DISCORD_TEST_CHANNEL")
         adapter = DiscordAdapter(bot_token=env["DISCORD_BOT_TOKEN"])
         stack = await build_multitenant_stack(
@@ -67,11 +84,12 @@ class TestDiscordMultitenantLive:
         finally:
             await stack.aclose()
 
-    async def test_linked_round_trip(self, stack_env):
+    async def test_linked_round_trip(self, stack_env) -> None:
         stack, env = stack_env
         channel_id = env["DISCORD_TEST_CHANNEL"]
         await seed_link(stack.store, A2A_USER, "discord", LINKED_SENDER)
 
+        marker = utcnow()
         await stack.adapter.on_message(
             _inbound(channel_id, LINKED_SENDER, "live-test-ping")
         )
@@ -80,14 +98,14 @@ class TestDiscordMultitenantLive:
         assert stack.sent_calls[-1]["end_user_id"] == A2A_USER
 
         await asyncio.sleep(3.0)
-        history = await _channel_history(stack.adapter, int(channel_id))
+        history = await _channel_history(stack.adapter, int(channel_id), after=marker)
         bot = stack.adapter._client.user
         echoes = [
             m for m in history if m.author == bot and m.content and "ECHO:" in m.content
         ]
         assert echoes and "live-test-ping" in echoes[0].content
 
-    async def test_unlinked_sender_rejected(self, stack_env):
+    async def test_unlinked_sender_rejected(self, stack_env) -> None:
         stack, env = stack_env
         channel_id = env["DISCORD_TEST_CHANNEL"]
 
@@ -95,31 +113,34 @@ class TestDiscordMultitenantLive:
             _inbound(channel_id, "unlinked-sender-xyz", "should not reach agent")
         )
 
-        # No A2A call for an unlinked sender; an enrollment prompt is sent.
+        # An enrollment-prompt message IS posted to the channel here (harmless
+        # to other tests); we only assert no A2A call happened.
         assert stack.sent_calls == []
 
-    async def test_file_attachment(self, stack_env):
+    async def test_file_attachment(self, stack_env) -> None:
         stack, env = stack_env
         channel_id = env["DISCORD_TEST_CHANNEL"]
         await seed_link(stack.store, A2A_USER, "discord", LINKED_SENDER)
 
+        marker = utcnow()
         await stack.adapter.on_message(_inbound(channel_id, LINKED_SENDER, "/file go"))
 
         await asyncio.sleep(3.0)
-        history = await _channel_history(stack.adapter, int(channel_id))
+        history = await _channel_history(stack.adapter, int(channel_id), after=marker)
         bot = stack.adapter._client.user
         files = [m for m in history if m.author == bot and len(m.attachments) > 0]
         assert files, "no file attachment delivered to channel"
 
-    async def test_long_message_chunking(self, stack_env):
+    async def test_long_message_chunking(self, stack_env) -> None:
         stack, env = stack_env
         channel_id = env["DISCORD_TEST_CHANNEL"]
         await seed_link(stack.store, A2A_USER, "discord", LINKED_SENDER)
 
+        marker = utcnow()
         await stack.adapter.on_message(_inbound(channel_id, LINKED_SENDER, "/long"))
 
         await asyncio.sleep(4.0)
-        history = await _channel_history(stack.adapter, int(channel_id), limit=30)
+        history = await _channel_history(stack.adapter, int(channel_id), after=marker)
         bot = stack.adapter._client.user
         sections = [
             m for m in history if m.author == bot and m.content and "Section" in m.content
