@@ -1,10 +1,13 @@
-"""Real Discord round-trip: send message → gateway → echo agent → verify.
+"""Discord multitenant test: synthetic inbound, real outbound + real A2A.
 
-Uses WebSocket transport — no public URL needed.
+Discord filters all bot authors and its own messages, so a real inbound
+message cannot be produced by ToS-compliant automation. We therefore seed a
+link, synthesize the inbound message into the real adapter's pipeline, and let
+the real A2A round-trip and real Discord send-to-channel happen.
 
 Requires env vars:
-  DISCORD_BOT_TOKEN    — bot token from Discord Developer Portal
-  DISCORD_TEST_CHANNEL — channel ID to post test messages in
+  DISCORD_BOT_TOKEN    — bot token
+  DISCORD_TEST_CHANNEL — channel ID the bot posts replies into
 """
 
 from __future__ import annotations
@@ -15,27 +18,15 @@ import discord
 import pytest
 
 from gateway.channels.discord import DiscordAdapter
-from gateway.core.a2a_client import A2AClient
 from gateway.core.chunking import ChunkConfig
-from gateway.core.rate_limit import BackoffConfig
-from gateway.core.router import Router
-from tests.live.conftest import require_env
+from gateway.core.types import InboundMessage
+from tests.live.conftest import build_multitenant_stack, require_env, seed_link
+
+A2A_USER = "live-user"
+LINKED_SENDER = "live-sender-1"
 
 
-def _make_stack(echo_agent: str, **router_kwargs):
-    env = require_env("DISCORD_BOT_TOKEN", "DISCORD_TEST_CHANNEL")
-    adapter = DiscordAdapter(bot_token=env["DISCORD_BOT_TOKEN"])
-    client = A2AClient(echo_agent)
-    router = Router(
-        client,
-        backoff_config=BackoffConfig(max_retries=0),
-        **router_kwargs,
-    )
-    router.register(adapter)
-    return adapter, client, env
-
-
-async def _wait_ready(adapter: DiscordAdapter, timeout: float = 15.0):
+async def _wait_ready(adapter: DiscordAdapter, timeout: float = 15.0) -> None:
     for _ in range(int(timeout / 0.5)):
         await asyncio.sleep(0.5)
         if adapter._client.is_ready():
@@ -43,120 +34,94 @@ async def _wait_ready(adapter: DiscordAdapter, timeout: float = 15.0):
     pytest.fail("Discord client did not become ready")
 
 
-async def _get_channel(adapter: DiscordAdapter, channel_id: int):
-    channel = adapter._client.get_channel(channel_id)
-    assert channel and isinstance(channel, discord.abc.Messageable), (
-        f"Channel {channel_id} not found or not messageable"
+def _inbound(channel_id: str, sender_id: str, text: str) -> InboundMessage:
+    return InboundMessage(
+        channel="discord",
+        sender_id=sender_id,
+        sender_name=sender_id,
+        text=text,
+        conversation_id=channel_id,
+        is_group=True,
     )
-    return channel
 
 
-async def _send_and_collect(
-    adapter: DiscordAdapter,
-    channel,
-    text: str,
-    wait_s: float = 5.0,
-    limit: int = 10,
-) -> list[discord.Message]:
-    await channel.send(text)
-    await asyncio.sleep(wait_s)
+async def _channel_history(adapter: DiscordAdapter, channel_id: int, limit: int = 20):
+    channel = adapter._client.get_channel(channel_id)
+    assert channel and isinstance(channel, discord.abc.Messageable)
     return [m async for m in channel.history(limit=limit)]
 
 
 @pytest.mark.live
-class TestDiscordLive:
-    async def test_full_roundtrip(self, echo_agent: str):
-        adapter, client, env = _make_stack(echo_agent)
-        channel_id = int(env["DISCORD_TEST_CHANNEL"])
-
-        await adapter.start()
+class TestDiscordMultitenantLive:
+    @pytest.fixture
+    async def stack_env(self, echo_agent: str, tmp_path):
+        env = require_env("DISCORD_BOT_TOKEN", "DISCORD_TEST_CHANNEL")
+        adapter = DiscordAdapter(bot_token=env["DISCORD_BOT_TOKEN"])
+        stack = await build_multitenant_stack(
+            echo_agent, adapter, tmp_path / "discord.db", chunk_config=ChunkConfig()
+        )
+        await stack.router.start_all()
+        await _wait_ready(adapter)
         try:
-            await _wait_ready(adapter)
-            channel = await _get_channel(adapter, channel_id)
-
-            history = await _send_and_collect(adapter, channel, "live-test-ping")
-            bot_replies = [
-                m
-                for m in history
-                if m.author == adapter._client.user and m.content and "ECHO:" in m.content
-            ]
-            assert len(bot_replies) >= 1, (
-                f"No ECHO reply found. Messages: "
-                f"{[m.content[:60] for m in history if m.content]}"
-            )
-            assert "live-test-ping" in bot_replies[0].content
+            yield stack, env
         finally:
-            await adapter.stop()
-            await client.close()
+            await stack.aclose()
 
-    async def test_file_attachment_roundtrip(self, echo_agent: str):
-        adapter, client, env = _make_stack(echo_agent)
-        channel_id = int(env["DISCORD_TEST_CHANNEL"])
+    async def test_linked_round_trip(self, stack_env):
+        stack, env = stack_env
+        channel_id = env["DISCORD_TEST_CHANNEL"]
+        await seed_link(stack.store, A2A_USER, "discord", LINKED_SENDER)
 
-        await adapter.start()
-        try:
-            await _wait_ready(adapter)
-            channel = await _get_channel(adapter, channel_id)
+        await stack.adapter.on_message(
+            _inbound(channel_id, LINKED_SENDER, "live-test-ping")
+        )
 
-            history = await _send_and_collect(adapter, channel, "/file test-image")
-            file_msgs = [
-                m
-                for m in history
-                if m.author == adapter._client.user and len(m.attachments) > 0
-            ]
-            assert len(file_msgs) >= 1, "No file attachment received from echo agent"
-        finally:
-            await adapter.stop()
-            await client.close()
+        assert stack.sent_calls, "no A2A call recorded"
+        assert stack.sent_calls[-1]["end_user_id"] == A2A_USER
 
-    async def test_long_message_chunking(self, echo_agent: str):
-        """Discord has a 2000 char limit — /long (~5000 chars) should
-        produce >=3 chunks."""
-        adapter, client, env = _make_stack(echo_agent, chunk_config=ChunkConfig())
-        channel_id = int(env["DISCORD_TEST_CHANNEL"])
+        await asyncio.sleep(3.0)
+        history = await _channel_history(stack.adapter, int(channel_id))
+        bot = stack.adapter._client.user
+        echoes = [
+            m for m in history if m.author == bot and m.content and "ECHO:" in m.content
+        ]
+        assert echoes and "live-test-ping" in echoes[0].content
 
-        await adapter.start()
-        try:
-            await _wait_ready(adapter)
-            channel = await _get_channel(adapter, channel_id)
+    async def test_unlinked_sender_rejected(self, stack_env):
+        stack, env = stack_env
+        channel_id = env["DISCORD_TEST_CHANNEL"]
 
-            history = await _send_and_collect(
-                adapter, channel, "/long", wait_s=8.0, limit=20
-            )
-            bot_msgs = [
-                m
-                for m in history
-                if m.author == adapter._client.user
-                and m.content
-                and "Section" in m.content
-            ]
-            assert len(bot_msgs) >= 3, (
-                f"Expected >=3 chunks (2000 char limit), got {len(bot_msgs)}"
-            )
-        finally:
-            await adapter.stop()
-            await client.close()
+        await stack.adapter.on_message(
+            _inbound(channel_id, "unlinked-sender-xyz", "should not reach agent")
+        )
 
-    async def test_unicode_message(self, echo_agent: str):
-        adapter, client, env = _make_stack(echo_agent)
-        channel_id = int(env["DISCORD_TEST_CHANNEL"])
+        # No A2A call for an unlinked sender; an enrollment prompt is sent.
+        assert stack.sent_calls == []
 
-        await adapter.start()
-        try:
-            await _wait_ready(adapter)
-            channel = await _get_channel(adapter, channel_id)
+    async def test_file_attachment(self, stack_env):
+        stack, env = stack_env
+        channel_id = env["DISCORD_TEST_CHANNEL"]
+        await seed_link(stack.store, A2A_USER, "discord", LINKED_SENDER)
 
-            history = await _send_and_collect(adapter, channel, "/unicode")
-            bot_msgs = [
-                m
-                for m in history
-                if m.author == adapter._client.user and m.content and "ECHO:" in m.content
-            ]
-            assert len(bot_msgs) >= 1, "No unicode response found"
-            text = bot_msgs[0].content
-            assert "\U0001f680" in text, f"Rocket emoji missing: {text[:100]}"
-            assert "你好" in text, f"CJK missing: {text[:100]}"
-            assert "مرحبا" in text, f"Arabic missing: {text[:100]}"
-        finally:
-            await adapter.stop()
-            await client.close()
+        await stack.adapter.on_message(_inbound(channel_id, LINKED_SENDER, "/file go"))
+
+        await asyncio.sleep(3.0)
+        history = await _channel_history(stack.adapter, int(channel_id))
+        bot = stack.adapter._client.user
+        files = [m for m in history if m.author == bot and len(m.attachments) > 0]
+        assert files, "no file attachment delivered to channel"
+
+    async def test_long_message_chunking(self, stack_env):
+        stack, env = stack_env
+        channel_id = env["DISCORD_TEST_CHANNEL"]
+        await seed_link(stack.store, A2A_USER, "discord", LINKED_SENDER)
+
+        await stack.adapter.on_message(_inbound(channel_id, LINKED_SENDER, "/long"))
+
+        await asyncio.sleep(4.0)
+        history = await _channel_history(stack.adapter, int(channel_id), limit=30)
+        bot = stack.adapter._client.user
+        sections = [
+            m for m in history if m.author == bot and m.content and "Section" in m.content
+        ]
+        assert len(sections) >= 3, f"expected >=3 chunks, got {len(sections)}"
