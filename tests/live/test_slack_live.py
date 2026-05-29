@@ -22,7 +22,7 @@ from tests.live.conftest import build_multitenant_stack, require_env
 
 A2A_USER = "live-user"
 POLL_S = 1.0
-POLL_TRIES = 8
+POLL_TRIES = 12
 
 
 async def _dm_history(user_client: AsyncWebClient, dm_id: str) -> list[dict]:
@@ -31,12 +31,16 @@ async def _dm_history(user_client: AsyncWebClient, dm_id: str) -> list[dict]:
 
 
 async def _wait_for_bot_reply(
-    user_client: AsyncWebClient, dm_id: str, needle: str
+    user_client: AsyncWebClient, dm_id: str, needle: str, after_ts: str = "0"
 ) -> str | None:
     for _ in range(POLL_TRIES):
         await asyncio.sleep(POLL_S)
         for m in await _dm_history(user_client, dm_id):
-            if m.get("bot_id") and needle in m.get("text", ""):
+            if (
+                m.get("ts", "0") > after_ts
+                and m.get("bot_id")
+                and needle in m.get("text", "")
+            ):
                 return m["text"]
     return None
 
@@ -61,8 +65,12 @@ class TestSlackMultitenantLive:
         dm_id = opened["channel"]["id"]
 
         token = await stack.store.mint_token(A2A_USER, "slack", 600)
-        await user_client.chat_postMessage(channel=dm_id, text=f"connect {token.token}")
-        linked_reply = await _wait_for_bot_reply(user_client, dm_id, "Linked")
+        posted = await user_client.chat_postMessage(
+            channel=dm_id, text=f"connect {token.token}"
+        )
+        linked_reply = await _wait_for_bot_reply(
+            user_client, dm_id, "Linked", after_ts=posted["ts"]
+        )
         assert linked_reply is not None, "enrollment did not produce a Linked reply"
 
         try:
@@ -72,8 +80,10 @@ class TestSlackMultitenantLive:
 
     async def test_enrollment_and_round_trip(self, linked):
         stack, user_client, dm_id = linked
-        await user_client.chat_postMessage(channel=dm_id, text="live-test-ping")
-        reply = await _wait_for_bot_reply(user_client, dm_id, "ECHO:")
+        posted = await user_client.chat_postMessage(channel=dm_id, text="live-test-ping")
+        reply = await _wait_for_bot_reply(
+            user_client, dm_id, "ECHO:", after_ts=posted["ts"]
+        )
         assert reply is not None, "no ECHO reply after linking"
         assert "live-test-ping" in reply
         assert stack.sent_calls, "no A2A call recorded"
@@ -81,13 +91,13 @@ class TestSlackMultitenantLive:
 
     async def test_file_attachment(self, linked):
         _stack, user_client, dm_id = linked
-        await user_client.chat_postMessage(channel=dm_id, text="/file please")
+        posted = await user_client.chat_postMessage(channel=dm_id, text="/file please")
         for _ in range(POLL_TRIES):
             await asyncio.sleep(POLL_S)
             files = [
                 m
                 for m in await _dm_history(user_client, dm_id)
-                if m.get("bot_id") and m.get("files")
+                if m.get("ts", "0") > posted["ts"] and m.get("bot_id") and m.get("files")
             ]
             if files:
                 assert files[0]["files"][0]["name"] == "test.png"
@@ -96,13 +106,15 @@ class TestSlackMultitenantLive:
 
     async def test_long_message_chunking(self, linked):
         _stack, user_client, dm_id = linked
-        await user_client.chat_postMessage(channel=dm_id, text="/long")
+        posted = await user_client.chat_postMessage(channel=dm_id, text="/long")
         for _ in range(POLL_TRIES):
             await asyncio.sleep(POLL_S)
             sections = [
                 m
                 for m in await _dm_history(user_client, dm_id)
-                if m.get("bot_id") and "Section" in m.get("text", "")
+                if m.get("ts", "0") > posted["ts"]
+                and m.get("bot_id")
+                and "Section" in m.get("text", "")
             ]
             if len(sections) >= 2:
                 return
@@ -110,8 +122,10 @@ class TestSlackMultitenantLive:
 
     async def test_markdown_formatting(self, linked):
         _stack, user_client, dm_id = linked
-        await user_client.chat_postMessage(channel=dm_id, text="/markdown")
-        text = await _wait_for_bot_reply(user_client, dm_id, "bold")
+        posted = await user_client.chat_postMessage(channel=dm_id, text="/markdown")
+        text = await _wait_for_bot_reply(
+            user_client, dm_id, "bold", after_ts=posted["ts"]
+        )
         assert text is not None, "no markdown reply"
         assert "*bold text*" in text
         assert "```" in text
