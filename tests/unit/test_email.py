@@ -52,9 +52,7 @@ class TestHTMLConversion:
         assert _html_to_text("<p>Hello <b>world</b></p>") == "Hello world"
 
     def test_drops_script_and_style(self):
-        out = _html_to_text(
-            "<p>visible</p><script>alert(1)</script><style>x{}</style>"
-        )
+        out = _html_to_text("<p>visible</p><script>alert(1)</script><style>x{}</style>")
         assert "alert" not in out
         assert "x{}" not in out
         assert "visible" in out
@@ -80,9 +78,7 @@ class TestMessageIDParsing:
 
 class TestThreadRoot:
     def test_prefers_references_root(self):
-        assert (
-            _thread_root("<own>", "<parent>", ["<root>", "<mid>"]) == "<root>"
-        )
+        assert _thread_root("<own>", "<parent>", ["<root>", "<mid>"]) == "<root>"
 
     def test_falls_back_to_in_reply_to(self):
         assert _thread_root("<own>", "<parent>", []) == "<parent>"
@@ -161,9 +157,7 @@ class TestInboundThreading:
         adapter.on_message = AsyncMock()
         handler = _InboundHandler(adapter)
         await handler.handle_message(
-            _build_inbound(
-                msg_id="<a@x.com>", in_reply_to="<root@x.com>", text_plain="1"
-            )
+            _build_inbound(msg_id="<a@x.com>", in_reply_to="<root@x.com>", text_plain="1")
         )
         await handler.handle_message(
             _build_inbound(
@@ -187,9 +181,7 @@ class TestOutboundHeaders:
     async def test_generates_message_id(self, monkeypatch):
         adapter = EmailAdapter(from_address="bot@example.com")
         captured: list[EmailMessage] = []
-        monkeypatch.setattr(
-            adapter, "_smtp_send", lambda m: captured.append(m)
-        )
+        monkeypatch.setattr(adapter, "_smtp_send", lambda m: captured.append(m))
         await adapter.send(
             OutboundMessage(
                 channel="email",
@@ -205,13 +197,9 @@ class TestOutboundHeaders:
 
     async def test_in_reply_to_and_references_chain(self, monkeypatch):
         adapter = EmailAdapter(from_address="bot@example.com")
-        adapter.remember_references(
-            "<parent@x.com>", ["<root@x.com>"]
-        )
+        adapter.remember_references("<parent@x.com>", ["<root@x.com>"])
         captured: list[EmailMessage] = []
-        monkeypatch.setattr(
-            adapter, "_smtp_send", lambda m: captured.append(m)
-        )
+        monkeypatch.setattr(adapter, "_smtp_send", lambda m: captured.append(m))
         await adapter.send(
             OutboundMessage(
                 channel="email",
@@ -227,9 +215,7 @@ class TestOutboundHeaders:
     async def test_references_omitted_when_no_history(self, monkeypatch):
         adapter = EmailAdapter(from_address="bot@example.com")
         captured: list[EmailMessage] = []
-        monkeypatch.setattr(
-            adapter, "_smtp_send", lambda m: captured.append(m)
-        )
+        monkeypatch.setattr(adapter, "_smtp_send", lambda m: captured.append(m))
         await adapter.send(
             OutboundMessage(
                 channel="email",
@@ -244,9 +230,7 @@ class TestOutboundHeaders:
     async def test_non_ascii_from_address_is_rfc2047_encoded(self, monkeypatch):
         adapter = EmailAdapter(from_address="Café Bot <bot@example.com>")
         captured: list[EmailMessage] = []
-        monkeypatch.setattr(
-            adapter, "_smtp_send", lambda m: captured.append(m)
-        )
+        monkeypatch.setattr(adapter, "_smtp_send", lambda m: captured.append(m))
         await adapter.send(
             OutboundMessage(
                 channel="email",
@@ -255,9 +239,7 @@ class TestOutboundHeaders:
             )
         )
         raw = bytes(captured[0])
-        from_line = next(
-            line for line in raw.splitlines() if line.startswith(b"From:")
-        )
+        from_line = next(line for line in raw.splitlines() if line.startswith(b"From:"))
         assert all(c < 128 for c in from_line)
         assert b"=?utf-8?" in from_line.lower() or b"=?UTF-8?" in from_line
 
@@ -266,9 +248,7 @@ class TestAttachmentRoundtrip:
     async def test_attachment_added(self, monkeypatch):
         adapter = EmailAdapter(from_address="bot@example.com")
         captured: list[EmailMessage] = []
-        monkeypatch.setattr(
-            adapter, "_smtp_send", lambda m: captured.append(m)
-        )
+        monkeypatch.setattr(adapter, "_smtp_send", lambda m: captured.append(m))
         await adapter.send(
             OutboundMessage(
                 channel="email",

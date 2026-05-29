@@ -34,10 +34,13 @@ curl -X POST https://your-gateway/push \
 | Metadata key | Required | Description |
 |--------------|----------|-------------|
 | `gateway/channel` | yes | Adapter name: `slack`, `whatsapp`, `telegram`, etc. For multi-account setups, use `channel:account_id` (e.g. `slack:workspace_a`) |
-| `gateway/recipient_id` | yes | Platform user/chat ID (Slack: `U12345`, WhatsApp: phone number, Telegram: chat ID) |
+| `gateway/recipient_id` | **one of** | Platform user/chat ID (Slack: `U12345`, WhatsApp: phone number, Telegram: chat ID). Mutually exclusive with `gateway/a2a_user_id`. |
+| `gateway/a2a_user_id` | **one of** | A stable A2A user identity the gateway resolves to a linked chat via its user-link store. Only available in multitenant mode (see [multitenancy.md](multitenancy.md)). Mutually exclusive with `gateway/recipient_id`. |
 | `gateway/thread_id` | no | Reply in a specific thread |
 | `gateway/conversation_id` | no | Channel/group/space ID for context (Slack: `C12345`, Telegram: group chat ID) |
 | `gateway/context_id` | no | Bind subsequent inbound replies on this conversation to this A2A context. Use when the agent has prior conversation state it wants to resume on the user's reply. |
+
+Exactly one of `gateway/recipient_id` and `gateway/a2a_user_id` must be set; sending both (or neither) returns a JSON-RPC error.
 
 When `gateway/context_id` is set, the gateway records it against the conversation identified by `gateway/channel` + `gateway/recipient_id` (plus `gateway/thread_id` when present). The next inbound message the user sends on that conversation is forwarded to the A2A server with the same `contextId`, so the agent picks up where it left off.
 

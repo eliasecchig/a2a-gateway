@@ -154,9 +154,7 @@ class TestStreamingPipeline:
             'data: {"jsonrpc":"2.0","id":1,"result":{"task":{'
             '"id":"t1","contextId":"c1",'
             '"status":{"state":"TASK_STATE_COMPLETED"},'
-            '"artifacts":[{"parts":[{"text":'
-            + repr(long_text).replace("'", '"')
-            + "}]}]"
+            '"artifacts":[{"parts":[{"text":' + repr(long_text).replace("'", '"') + "}]}]"
             "}}}\n\n"
         )
         respx.post(A2A_URL).mock(
@@ -181,9 +179,9 @@ class TestStreamingPipeline:
         await router._handle_inner(_msg(channel="discord"))
 
         all_chunks = [e[2] for e in adapter.edits] + [m.text for m in adapter.sent]
-        assert all(
-            len(c) <= 2000 for c in all_chunks if c
-        ), f"chunks exceeded discord limit: {[len(c) for c in all_chunks]}"
+        assert all(len(c) <= 2000 for c in all_chunks if c), (
+            f"chunks exceeded discord limit: {[len(c) for c in all_chunks]}"
+        )
         assert len(all_chunks) > 1, "long streamed text must produce multiple chunks"
         await client.close()
 

@@ -64,9 +64,30 @@ def _make_router(
     sent_calls: list[dict[str, str | None]] = []
     original = client.send_message
 
-    async def recording(text, context_id=None, task_id=None):
-        sent_calls.append({"text": text, "context_id": context_id, "task_id": task_id})
-        return await original(text, context_id=context_id, task_id=task_id)
+    async def recording(
+        text,
+        context_id=None,
+        task_id=None,
+        *,
+        end_user_id=None,
+        channel=None,
+    ):
+        sent_calls.append(
+            {
+                "text": text,
+                "context_id": context_id,
+                "task_id": task_id,
+                "end_user_id": end_user_id,
+                "channel": channel,
+            }
+        )
+        return await original(
+            text,
+            context_id=context_id,
+            task_id=task_id,
+            end_user_id=end_user_id,
+            channel=channel,
+        )
 
     client.send_message = recording  # type: ignore[method-assign]
 
@@ -105,8 +126,10 @@ class TestSessionHandlingLive:
             assert sent_calls[1]["context_id"] is None
 
             # Each thread now has its own context_id from the agent.
-            ctx_a = router._session_store.get("test:C-threads:T-A").context_id
-            ctx_b = router._session_store.get("test:C-threads:T-B").context_id
+            # Keys are identity-namespaced (sender U1 differs from the
+            # C-threads conversation), so the form is conv#user:thread.
+            ctx_a = (await router._session_store.get("test:C-threads#U1:T-A")).context_id
+            ctx_b = (await router._session_store.get("test:C-threads#U1:T-B")).context_id
             assert ctx_a and ctx_b
             assert ctx_a != ctx_b
 
@@ -172,7 +195,11 @@ class TestSessionHandlingLive:
             await executor.execute(ctx_mock, AsyncMock())
 
             # Push bound the context against the destination's session key.
-            assert router._session_store.get("test:C-push").context_id == "ctx-from-agent"
+            # The key is identity-namespaced (recipient U99 differs from the
+            # C-push conversation), matching what the inbound reply computes.
+            assert (
+                await router._session_store.get("test:C-push#U99")
+            ).context_id == "ctx-from-agent"
 
             # User's reply on the same conversation must carry ctx-from-agent
             # to the A2A server.

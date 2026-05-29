@@ -29,6 +29,9 @@ dependencies = [
     "python-telegram-bot>=21",
     "discord.py>=2.4",
     "uvloop>=0.21; sys_platform != 'win32'",
+    "sqlalchemy[asyncio]>=2.0",
+    "aiosqlite>=0.20",
+    "alembic>=1.13",
 ]
 
 [project.urls]
@@ -45,6 +48,7 @@ lint = [
     "ty>=0.0.1a7",
     "codespell>=2.3",
 ]
+postgres = ["asyncpg>=0.29"]
 
 [dependency-groups]
 dev = [

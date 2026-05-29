@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import re
 from typing import Any
 
 import httpx
@@ -47,6 +48,8 @@ class WhatsAppAdapter(ChannelAdapter):
         verify_token: str,
         app_secret: str,
         account_id: str = "default",
+        *,
+        display_phone_number: str = "",
     ) -> None:
         super().__init__(account_id=account_id)
         if not app_secret:
@@ -57,6 +60,8 @@ class WhatsAppAdapter(ChannelAdapter):
         self._phone_number_id = phone_number_id
         self._verify_token = verify_token
         self._app_secret = app_secret
+        # Used only for wa.me enrollment deep links. Optional.
+        self._display_phone_number = display_phone_number
         self._http = httpx.AsyncClient(
             headers={"Authorization": f"Bearer {access_token}"},
             timeout=30.0,
@@ -151,6 +156,20 @@ class WhatsAppAdapter(ChannelAdapter):
                         attachments=attachments,
                     )
                     await self.dispatch(msg)
+
+    def enrollment_deep_link(self, token: str) -> str | None:
+        # wa.me deep link pre-fills a message to send to the bot. The
+        # router-level magic-prefix handler then consumes the token.
+        # Requires display_phone_number — without it, return None and
+        # callers tell the user to send `connect <token>` manually.
+        # wa.me wants bare digits — strip "+", spaces, dashes, etc. that
+        # operators naturally paste from the Meta console.
+        digits = re.sub(r"\D", "", self._display_phone_number)
+        if not digits:
+            return None
+        from urllib.parse import quote
+
+        return f"https://wa.me/{digits}?text={quote('connect ' + token)}"
 
     async def start(self) -> None:
         logger.info("whatsapp adapter started (webhook, account=%s)", self._account_id)

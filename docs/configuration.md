@@ -18,6 +18,15 @@ This is the recommended approach for Docker and CI. Set only the variables you n
 | `A2A_AUTH_TOKEN` | - | Static bearer token (when `A2A_AUTH=token`) |
 | `GATEWAY_PUBLIC_BASE_URL` | - | Public base URL the gateway is reachable at (e.g. `https://gw.example.com`). When set, the [push agent card](push-api.md) advertises absolute URLs in `supportedInterfaces`; otherwise relative URLs are used. |
 
+**Multitenancy** (opt-in — see [multitenancy.md](multitenancy.md)):
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `MULTITENANT_MODE` | `false` | Set to `true` to enable per-user link store and identity propagation |
+| `GATEWAY_ADMIN_TOKEN` | - | Required to mint enrollment tokens via `/admin/links`. Setting this implies `MULTITENANT_MODE=true`. |
+| `GATEWAY_ENROLLMENT_URL` | - | URL shown to unlinked users when they message the bot |
+| `DATABASE_URL` | `sqlite+aiosqlite:///./gateway.db` | SQLAlchemy URL. Default SQLite needs no infra. Use `postgresql+asyncpg://...` for production (requires `pip install a2a-gateway[postgres]`). |
+
 **Slack:**
 
 | Variable | Description |
@@ -30,7 +39,8 @@ This is the recommended approach for Docker and CI. Set only the variables you n
 | Variable | Description |
 |----------|-------------|
 | `WHATSAPP_ACCESS_TOKEN` | Access token (enables WhatsApp) |
-| `WHATSAPP_PHONE_NUMBER_ID` | Phone number ID |
+| `WHATSAPP_PHONE_NUMBER_ID` | Phone number ID (Graph API resource ID) |
+| `WHATSAPP_DISPLAY_PHONE_NUMBER` | Optional. E.164 digits-only number (e.g. `14155551234`), used by multitenant enrollment to generate `wa.me` deep links. |
 | `WHATSAPP_VERIFY_TOKEN` | Webhook verification token |
 | `WHATSAPP_APP_SECRET` | App secret for signature verification (optional) |
 

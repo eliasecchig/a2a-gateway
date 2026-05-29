@@ -81,9 +81,7 @@ def _parse_message_ids(header_value: str) -> list[str]:
     return _MSGID_RE.findall(header_value or "")
 
 
-def _thread_root(
-    own_msg_id: str, in_reply_to: str, references: list[str]
-) -> str:
+def _thread_root(own_msg_id: str, in_reply_to: str, references: list[str]) -> str:
     if references:
         return references[0]
     if in_reply_to:
@@ -224,6 +222,22 @@ class EmailAdapter(ChannelAdapter):
         if "@" in self._from_address:
             return self._from_address.rsplit("@", 1)[1].strip(" >")
         return "localhost"
+
+    def enrollment_deep_link(self, token: str) -> str | None:
+        # mailto: link the user can tap on a desktop client; pre-fills
+        # `connect <token>` so the router's magic-prefix handler picks
+        # it up on receipt. Use parseaddr so we handle full RFC 5322
+        # forms like 'Display Name <agent@example.com>' correctly.
+        from email.utils import parseaddr
+
+        _, addr = parseaddr(self._from_address)
+        if not addr or "@" not in addr:
+            return None
+        from urllib.parse import quote
+
+        return (
+            f"mailto:{addr}?subject={quote('connect')}&body={quote('connect ' + token)}"
+        )
 
     async def start(self) -> None:
         handler = _InboundHandler(self)

@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 from gateway.core.types import InboundMessage, OutboundMessage
 
@@ -37,6 +38,10 @@ class ChannelAdapter(ABC):
     def __init__(self, *, account_id: str = "default") -> None:
         self.on_message: OnMessageCallback | None = None
         self._account_id = account_id
+        # Webhook-style adapters (WhatsApp, Google Chat) assign a FastAPI
+        # APIRouter here that ``server.create_app`` mounts. Polling/socket
+        # adapters (Telegram, Slack, Discord, Email) leave it None.
+        self.router: Any = None
 
     @property
     def name(self) -> str:
@@ -79,6 +84,18 @@ class ChannelAdapter(ABC):
         config: dict | None = None,
     ) -> None:
         pass
+
+    def enrollment_deep_link(self, token: str) -> str | None:
+        """Return a URL the user can tap to start the multitenant
+        enrollment handshake — e.g. a t.me deep link for Telegram or a
+        wa.me link for WhatsApp — or None when the channel has no
+        platform-native deep link.
+
+        When None, the admin API surfaces a null ``deep_link`` and clients
+        are expected to instruct the user to send ``connect <token>`` to
+        the bot in a direct chat.
+        """
+        return None
 
     async def dispatch(self, message: InboundMessage) -> None:
         if self.on_message is not None:

@@ -39,6 +39,10 @@ class InboundMessage:
     is_group: bool = False
     is_mention: bool = False
     attachments: list[Attachment] = field(default_factory=list)
+    # Populated by the Router after UserResolver.resolve_inbound; in
+    # single-user mode this equals ``sender_id``. Adapters do NOT need to
+    # populate this themselves.
+    a2a_user_id: str | None = None
 
 
 @dataclass(slots=True)

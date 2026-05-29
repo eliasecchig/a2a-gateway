@@ -15,7 +15,9 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
+from collections import OrderedDict
 
 from gateway.core.a2a_client import A2AClient, A2AResponse, A2AStreamEvent
 from gateway.core.capabilities import AgentCapabilities, CapabilityDiscovery
@@ -25,6 +27,7 @@ from gateway.core.concurrency import ConcurrencyLimiter
 from gateway.core.context import ChannelContextInjector
 from gateway.core.debounce import DebounceConfig, Debouncer
 from gateway.core.health import HealthMonitor
+from gateway.core.identity import IdentityResolver, UserResolver
 from gateway.core.markdown import get_markdown_adapter
 from gateway.core.policies import GroupPolicyChecker
 from gateway.core.rate_limit import (
@@ -33,9 +36,15 @@ from gateway.core.rate_limit import (
     RateLimiter,
     RetryWithBackoff,
 )
-from gateway.core.session import SessionState, SessionStore, session_key_for
+from gateway.core.session import (
+    InMemorySessionStore,
+    SessionState,
+    SessionStoreProtocol,
+    session_key_for,
+)
 from gateway.core.types import Attachment, InboundMessage, OutboundMessage
 from gateway.core.typing_indicator import TypingIndicator
+from gateway.core.user_links import LinkError, TokenInvalid
 
 logger = logging.getLogger(__name__)
 
@@ -54,15 +63,22 @@ class Router:
         backoff_overrides: dict[str, BackoffConfig] | None = None,
         health_monitor: HealthMonitor | None = None,
         session_max_entries: int = 10_000,
+        session_store: SessionStoreProtocol | None = None,
         concurrency_limiter: ConcurrencyLimiter | None = None,
         typing_indicator: TypingIndicator | None = None,
         ack_config: dict[str, dict] | None = None,
         streaming_update_interval_ms: int | None = None,
         agent_card_path: str = "/.well-known/agent-card.json",
+        user_resolver: UserResolver | None = None,
+        enrollment_url: str = "",
     ) -> None:
         self.a2a = a2a_client
         self.channels: dict[str, ChannelAdapter] = {}
-        self._session_store = SessionStore(max_entries=session_max_entries)
+        self._user_resolver: UserResolver = user_resolver or IdentityResolver()
+        self._enrollment_url = enrollment_url
+        self._session_store: SessionStoreProtocol = session_store or InMemorySessionStore(
+            max_entries=session_max_entries
+        )
         self._account_features: dict[str, dict[str, bool]] = {}
         self._health = health_monitor
         self._concurrency = concurrency_limiter
@@ -91,6 +107,16 @@ class Router:
             self._debouncer = Debouncer(debounce_config, self._handle_inner)
 
         self._context_injector = ChannelContextInjector()
+        # Per-(channel, sender) sliding-window count of enrollment
+        # attempts; values are (window_start_monotonic, count). LRU-capped
+        # so a flood of distinct senders can't grow it without bound.
+        self._enroll_buckets: OrderedDict[tuple[str, str], tuple[float, int]] = (
+            OrderedDict()
+        )
+
+    @property
+    def user_resolver(self) -> UserResolver:
+        return self._user_resolver
 
     def register(
         self,
@@ -130,6 +156,24 @@ class Router:
         self.channels[adapter.name] = adapter
         logger.info("registered channel: %s", adapter.name)
 
+    def resolve_adapter(self, channel: str) -> ChannelAdapter | None:
+        """Map a channel argument to a registered adapter.
+
+        Accepts the exact registered name (``telegram`` or
+        ``telegram:workspace_a``) or a bare channel type that maps to a
+        single multi-account adapter (``telegram`` → ``telegram:workspace_a``).
+        This is the one place that normalizes a caller-supplied channel to
+        the ``adapter.name`` under which links and sessions are keyed.
+        """
+        adapter = self.channels.get(channel)
+        if adapter is not None:
+            return adapter
+        prefix = f"{channel}:"
+        for name, candidate in sorted(self.channels.items()):
+            if name.startswith(prefix):
+                return candidate
+        return None
+
     def _feature_enabled(self, channel_name: str, feature: str) -> bool:
         acct_features = self._account_features.get(channel_name)
         if acct_features is None:
@@ -162,23 +206,242 @@ class Router:
             await adapter.stop()
         await self.a2a.close()
 
+    async def _resolve_identity(self, msg: InboundMessage) -> bool:
+        """Resolve the message's sender to an A2A user identity.
+
+        Returns True if processing should continue, False otherwise (in
+        which case an enrollment prompt may have been sent). Sets
+        ``msg.a2a_user_id`` as a side effect. Per-user A2A rate limits,
+        session keying, and outbound metadata all key off the result.
+        """
+        resolved = await self._user_resolver.resolve_inbound(msg.channel, msg.sender_id)
+        if resolved is None:
+            if self._user_resolver.is_required():
+                await self._send_enrollment_prompt(msg)
+            return False
+        msg.a2a_user_id = resolved.a2a_user_id
+        return True
+
+    # The magic-prefix users type in channels without native command
+    # support (Slack DM, Discord DM, WhatsApp, email, …) to start the
+    # enrollment handshake. Case-insensitive match; surrounding
+    # whitespace tolerated.
+    _ENROLLMENT_PREFIX = "connect "
+    # Per-sender rate limit on enrollment attempts. Prevents abuse where
+    # a bot spams ``connect <random>`` to probe for valid tokens.
+    _ENROLLMENT_RATE_WINDOW_S = 60.0
+    _ENROLLMENT_RATE_MAX = 5
+    _ENROLLMENT_BUCKETS_MAX = 10_000
+
+    # Tokens produced by ``secrets.token_urlsafe(24)`` use only
+    # [A-Za-z0-9_-]. We refuse to treat a message as enrollment unless
+    # what follows ``connect `` is exactly one token-shaped word. This
+    # avoids hijacking real messages like "connect to the database"
+    # for linked users in multitenant mode.
+    _TOKEN_SHAPE = re.compile(r"^[A-Za-z0-9_-]{16,}$")
+
+    def _extract_enrollment_token(self, msg: InboundMessage) -> str | None:
+        """Return the token from a ``connect <token>`` message, or None
+        if the message doesn't look like an enrollment attempt.
+
+        We require: the prefix matches, exactly one whitespace-separated
+        word follows, and that word looks like a token (URL-safe charset,
+        min 16 chars). Anything else falls through to the normal
+        pipeline so regular messages starting with "connect" still work.
+        """
+        text = msg.text.strip() if msg.text else ""
+        prefix = self._ENROLLMENT_PREFIX
+        if len(text) < len(prefix) + 1:
+            return None
+        if text[: len(prefix)].lower() != prefix:
+            return None
+        rest = text[len(prefix) :].strip()
+        # Exactly one word — extra words mean this is a plain message,
+        # not an enrollment attempt.
+        words = rest.split()
+        if len(words) != 1:
+            return None
+        candidate = words[0]
+        if not self._TOKEN_SHAPE.match(candidate):
+            return None
+        return candidate
+
+    def _enroll_rate_check(self, msg: InboundMessage) -> bool:
+        """Sliding 1-minute window per (channel, sender). True ⇒ allowed,
+        False ⇒ rate-limited and the caller should refuse with a
+        message instead of touching the store."""
+        key = (msg.channel, msg.sender_id)
+        now = time.monotonic()
+        window_start, count = self._enroll_buckets.get(key, (now, 0))
+        if now - window_start >= self._ENROLLMENT_RATE_WINDOW_S:
+            window_start, count = now, 0
+        allowed = count < self._ENROLLMENT_RATE_MAX
+        self._enroll_buckets[key] = (
+            (window_start, count + 1) if allowed else (window_start, count)
+        )
+        self._enroll_buckets.move_to_end(key)
+        while len(self._enroll_buckets) > self._ENROLLMENT_BUCKETS_MAX:
+            self._enroll_buckets.popitem(last=False)
+        return allowed
+
+    async def _maybe_consume_enrollment(self, msg: InboundMessage) -> bool:
+        """If this message looks like ``connect <token>``, consume the
+        token and write the link. Returns True iff the pipeline should
+        stop here (either because we linked, or because we surfaced a
+        recognized-but-bad-token error to the user).
+
+        No-op in single-user mode (no link store available).
+        """
+        link_store = getattr(self._user_resolver, "store", None)
+        if link_store is None:
+            return False
+        token = self._extract_enrollment_token(msg)
+        if token is None:
+            return False
+        adapter = self.channels.get(msg.channel)
+        if msg.is_group:
+            await self._safe_reply(
+                adapter, msg, "Please link from a direct chat, not a group."
+            )
+            return True
+        if not self._enroll_rate_check(msg):
+            logger.info("enrollment rate-limited for %s/%s", msg.channel, msg.sender_id)
+            await self._safe_reply(
+                adapter,
+                msg,
+                "Too many link attempts. Please wait a minute and try again.",
+            )
+            return True
+        await self._do_enrollment(link_store, adapter, msg, token)
+        return True
+
+    async def _do_enrollment(
+        self,
+        link_store,
+        adapter: ChannelAdapter | None,
+        msg: InboundMessage,
+        token: str,
+    ) -> None:
+        try:
+            claim = await link_store.consume_token(token)
+        except TokenInvalid as exc:
+            logger.info("link token rejected: %s", exc)
+            await self._safe_reply(
+                adapter,
+                msg,
+                "That link is invalid or expired. Please request a new one.",
+            )
+            return
+        except LinkError:
+            logger.exception("link token consume failed")
+            await self._safe_reply(
+                adapter,
+                msg,
+                "Something went wrong linking your account. Please try again.",
+            )
+            return
+        try:
+            link = await link_store.upsert_link(
+                claim,
+                chat_id=msg.sender_id,
+                display_name=msg.sender_name or None,
+            )
+        except LinkError:
+            logger.exception("link upsert failed")
+            await self._safe_reply(
+                adapter,
+                msg,
+                "Something went wrong saving your link. Please try again.",
+            )
+            return
+        name = link.display_name or link.a2a_user_id
+        await self._safe_reply(
+            adapter,
+            msg,
+            f"✅ Linked! You're now connected as {name}. Send any message to chat.",
+        )
+
+    async def _safe_reply(
+        self, adapter: ChannelAdapter | None, msg: InboundMessage, text: str
+    ) -> None:
+        if adapter is None:
+            return
+        try:
+            await adapter.send(
+                OutboundMessage(
+                    channel=msg.channel,
+                    recipient_id=msg.sender_id,
+                    text=text,
+                    thread_id=msg.thread_id,
+                    conversation_id=msg.conversation_id,
+                )
+            )
+        except Exception:
+            logger.exception("enrollment reply send failed")
+
+    async def _send_enrollment_prompt(self, msg: InboundMessage) -> None:
+        """Reply to an unlinked user with a "go connect your account" hint."""
+        adapter = self.channels.get(msg.channel)
+        if adapter is None:
+            return
+        if self._enrollment_url:
+            text = (
+                f"Hi! You're not linked to an account yet. "
+                f"Visit {self._enrollment_url} to connect."
+            )
+        else:
+            text = (
+                "Hi! You're not linked to an account yet. "
+                "Please contact your administrator to set up access."
+            )
+        try:
+            await adapter.send(
+                OutboundMessage(
+                    channel=msg.channel,
+                    recipient_id=msg.sender_id,
+                    text=text,
+                    thread_id=msg.thread_id,
+                    conversation_id=msg.conversation_id,
+                )
+            )
+        except Exception:
+            logger.exception("failed to send enrollment prompt")
+
     @staticmethod
     def _base_channel(channel: str) -> str:
         return channel.partition(":")[0]
 
-    async def _handle_inner(self, msg: InboundMessage) -> None:
+    async def _should_continue(self, msg: InboundMessage) -> bool:
+        """Run the pre-pipeline gates: group policy, magic-prefix
+        enrollment, and identity resolution. Returns False if the
+        message has been handled or rejected at this stage."""
         if self._policy and not self._policy.should_process(msg):
+            return False
+        # Magic-prefix enrollment: if the user typed ``connect <token>``
+        # in a DM and we're in multitenant mode, consume the token and
+        # short-circuit. Channel-agnostic alternative to Telegram's
+        # native /start handler.
+        if await self._maybe_consume_enrollment(msg):
+            return False
+        return await self._resolve_identity(msg)
+
+    async def _handle_inner(self, msg: InboundMessage) -> None:
+        if not await self._should_continue(msg):
             return
 
         session_key = session_key_for(msg)
-        session = self._session_store.get(session_key)
+        session = await self._session_store.get(session_key)
         text = self._context_injector.inject(msg.text, msg.channel, session)
         base_ch = self._base_channel(msg.channel)
 
         if self._health:
             self._health.record_heartbeat(msg.channel)
 
-        log_extra = {"channel": msg.channel, "sender_id": msg.sender_id}
+        log_extra = {
+            "channel": msg.channel,
+            "sender_id": msg.sender_id,
+            "a2a_user_id": msg.a2a_user_id,
+        }
         logger.info(
             "[%s] %s: %s",
             msg.channel,
@@ -189,7 +452,7 @@ class Router:
         logger.debug("[%s] user: %s", msg.channel, msg.text)
 
         if self._a2a_limiter:
-            await self._a2a_limiter.acquire()
+            await self._a2a_limiter.acquire(f"{base_ch}:{msg.a2a_user_id}")
 
         adapter = self.channels.get(msg.channel)
         if self._typing and adapter and self._feature_enabled(msg.channel, "typing"):
@@ -231,7 +494,7 @@ class Router:
             return
         resp, a2a_ms = result
 
-        self._session_store.update(session_key, resp.context_id)
+        await self._session_store.update(session_key, resp.context_id)
 
         formatted_text = get_markdown_adapter(base_ch).format_text(resp.text)
 
@@ -298,7 +561,7 @@ class Router:
         session_key: str,
         base_ch: str,
         adapter: ChannelAdapter,
-        log_extra: dict[str, str],
+        log_extra: dict[str, str | None],
         text: str,
     ) -> None:
         t0 = time.monotonic()
@@ -314,6 +577,8 @@ class Router:
                 self.a2a.send_message_stream,
                 text=text,
                 context_id=session.context_id,
+                end_user_id=msg.a2a_user_id,
+                channel=self._base_channel(msg.channel),
             ):
                 if event.text:
                     accumulated_text = event.text
@@ -347,7 +612,7 @@ class Router:
             accumulated_text = final_event.text
 
         if final_event:
-            self._session_store.update(session_key, final_event.context_id)
+            await self._session_store.update(session_key, final_event.context_id)
 
         await self._finalize_streamed_message(
             accumulated_text=accumulated_text,
@@ -503,7 +768,7 @@ class Router:
         msg: InboundMessage,
         session: SessionState,
         session_key: str,
-        log_extra: dict[str, str],
+        log_extra: dict[str, str | None],
         *,
         text: str,
     ) -> tuple[A2AResponse, float] | None:
@@ -515,6 +780,8 @@ class Router:
                 self.a2a.send_message,
                 text=text,
                 context_id=session.context_id,
+                end_user_id=msg.a2a_user_id,
+                channel=self._base_channel(msg.channel),
             )
             return resp, (time.monotonic() - t0) * 1000
 

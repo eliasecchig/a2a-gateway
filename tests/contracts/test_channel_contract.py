@@ -184,7 +184,8 @@ class TestChannelContract:
             from gateway.channels.google_chat import GoogleChatAdapter
 
             adapter = GoogleChatAdapter(
-                service_account_path="fake.json", audience="https://example.com/webhooks/google-chat"
+                service_account_path="fake.json",
+                audience="https://example.com/webhooks/google-chat",
             )
             assert adapter.name == "google_chat"
 
