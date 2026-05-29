@@ -85,9 +85,7 @@ async def test_push_with_neither_key_is_rejected():
     adapter = MockAdapter(channel_name="test")
     app = create_app(GatewayConfig(), custom_channels=[adapter])
 
-    resp = await _post(
-        app, _jsonrpc_send("hi", **{"gateway/channel": "test"})
-    )
+    resp = await _post(app, _jsonrpc_send("hi", **{"gateway/channel": "test"}))
     assert resp.status_code == 200
     body = resp.json()
     assert "error" in body

@@ -44,9 +44,7 @@ class ResolvedChat:
 class UserResolver(Protocol):
     """Maps between channel chat IDs and stable A2A user IDs."""
 
-    async def resolve_inbound(
-        self, channel: str, chat_id: str
-    ) -> ResolvedUser | None:
+    async def resolve_inbound(self, channel: str, chat_id: str) -> ResolvedUser | None:
         """Given a chat_id arriving on ``channel``, return the linked user
         (or None when unlinked)."""
 
@@ -70,9 +68,7 @@ class IdentityResolver:
     enrollment step.
     """
 
-    async def resolve_inbound(
-        self, channel: str, chat_id: str
-    ) -> ResolvedUser | None:
+    async def resolve_inbound(self, channel: str, chat_id: str) -> ResolvedUser | None:
         return ResolvedUser(a2a_user_id=chat_id)
 
     async def resolve_outbound(

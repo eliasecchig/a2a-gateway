@@ -142,9 +142,7 @@ def _get_link_store(router: Router):
     return getattr(resolver, "store", None)
 
 
-def _mount_links_admin(
-    app: FastAPI, router: Router, config: GatewayConfig
-) -> None:
+def _mount_links_admin(app: FastAPI, router: Router, config: GatewayConfig) -> None:
     if not config.multitenant.enabled:
         return
     if not config.multitenant.admin_token:
@@ -155,9 +153,7 @@ def _mount_links_admin(
         return
     store = _get_link_store(router)
     if store is None:
-        logger.warning(
-            "multitenant mode without a link store; admin API not mounted"
-        )
+        logger.warning("multitenant mode without a link store; admin API not mounted")
         return
     from gateway.core.links_api import build_links_router
 
@@ -342,7 +338,7 @@ def _register_configured_custom_channels(
             raise TypeError(f"{custom.class_path} is not a ChannelAdapter subclass")
         adapter = cls(account_id=custom.account_id, **custom.kwargs)
         router.register(adapter, features=custom.features)
-        if hasattr(adapter, "router"):
+        if getattr(adapter, "router", None) is not None:
             webhook_adapters.append(adapter)
     return webhook_adapters
 
@@ -353,7 +349,7 @@ def _register_extra_custom_channels(
     webhook_adapters: list[ChannelAdapter] = []
     for adapter in adapters:
         router.register(adapter)
-        if hasattr(adapter, "router"):
+        if getattr(adapter, "router", None) is not None:
             webhook_adapters.append(adapter)
     return webhook_adapters
 
@@ -396,9 +392,7 @@ def _register_health_routes(
         return base
 
 
-def _build_user_resolver(
-    config: GatewayConfig, session_factory: Any
-) -> UserResolver:
+def _build_user_resolver(config: GatewayConfig, session_factory: Any) -> UserResolver:
     """Single-user mode → IdentityResolver. Multitenant → DbUserResolver."""
     if not config.multitenant.enabled:
         return IdentityResolver()
@@ -444,8 +438,9 @@ async def _background_sweeps(router: Router, session_factory: Any) -> None:
 
     link_store: UserLinkStore | None = None
     resolver = router.user_resolver
-    if hasattr(resolver, "store"):
-        link_store = resolver.store
+    store_attr = getattr(resolver, "store", None)
+    if isinstance(store_attr, UserLinkStore):
+        link_store = store_attr
 
     session_store = router._session_store
     db_session_store: DbSessionStore | None = (

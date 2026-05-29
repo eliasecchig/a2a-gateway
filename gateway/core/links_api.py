@@ -112,17 +112,14 @@ def build_links_router(
         response_model=MintTokenResponse,
         status_code=status.HTTP_201_CREATED,
     )
-    async def mint_token(
-        channel: str, body: MintTokenRequest
-    ) -> MintTokenResponse:
+    async def mint_token(channel: str, body: MintTokenRequest) -> MintTokenResponse:
         adapter = _resolve_adapter(channel)
         if adapter is None:
             registered = sorted(router.channels)
             raise HTTPException(
                 status.HTTP_400_BAD_REQUEST,
                 detail=(
-                    f"channel {channel!r} is not registered "
-                    f"(available: {registered})"
+                    f"channel {channel!r} is not registered (available: {registered})"
                 ),
             )
         # Use the RESOLVED adapter name (e.g. "slack:workspace_a") not
@@ -146,9 +143,7 @@ def build_links_router(
         "/{channel}/unlink",
         response_model=UnlinkResponse,
     )
-    async def unlink(
-        channel: str, body: UnlinkRequest
-    ) -> UnlinkResponse:
+    async def unlink(channel: str, body: UnlinkRequest) -> UnlinkResponse:
         removed = await store.unlink(channel=channel, a2a_user_id=body.a2a_user_id)
         return UnlinkResponse(unlinked=removed)
 

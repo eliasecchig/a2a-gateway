@@ -106,17 +106,16 @@ def _build_params(
     channel: str | None = None,
     extra_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    params: dict[str, Any] = {
-        "message": {
-            "role": "ROLE_USER",
-            "parts": [{"text": text}],
-            "messageId": uuid.uuid4().hex,
-        },
+    message: dict[str, Any] = {
+        "role": "ROLE_USER",
+        "parts": [{"text": text}],
+        "messageId": uuid.uuid4().hex,
     }
+    params: dict[str, Any] = {"message": message}
     if context_id:
-        params["message"]["contextId"] = context_id
+        message["contextId"] = context_id
     if task_id:
-        params["message"]["taskId"] = task_id
+        message["taskId"] = task_id
     metadata: dict[str, Any] = {}
     if end_user_id:
         metadata["gateway/end_user_id"] = end_user_id
@@ -125,7 +124,7 @@ def _build_params(
     if extra_metadata:
         metadata.update(extra_metadata)
     if metadata:
-        params["message"]["metadata"] = metadata
+        message["metadata"] = metadata
     return params
 
 

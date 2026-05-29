@@ -192,9 +192,7 @@ class Router:
         ``msg.a2a_user_id`` as a side effect. Per-user A2A rate limits,
         session keying, and outbound metadata all key off the result.
         """
-        resolved = await self._user_resolver.resolve_inbound(
-            msg.channel, msg.sender_id
-        )
+        resolved = await self._user_resolver.resolve_inbound(msg.channel, msg.sender_id)
         if resolved is None:
             if self._user_resolver.is_required():
                 await self._send_enrollment_prompt(msg)
@@ -234,7 +232,7 @@ class Router:
             return None
         if text[: len(prefix)].lower() != prefix:
             return None
-        rest = text[len(prefix):].strip()
+        rest = text[len(prefix) :].strip()
         # Exactly one word — extra words mean this is a plain message,
         # not an enrollment attempt.
         words = rest.split()
@@ -281,9 +279,7 @@ class Router:
             )
             return True
         if not self._enroll_rate_check(msg):
-            logger.info(
-                "enrollment rate-limited for %s/%s", msg.channel, msg.sender_id
-            )
+            logger.info("enrollment rate-limited for %s/%s", msg.channel, msg.sender_id)
             await self._safe_reply(
                 adapter,
                 msg,
@@ -539,7 +535,7 @@ class Router:
         session_key: str,
         base_ch: str,
         adapter: ChannelAdapter,
-        log_extra: dict[str, str],
+        log_extra: dict[str, str | None],
         text: str,
     ) -> None:
         t0 = time.monotonic()
@@ -746,7 +742,7 @@ class Router:
         msg: InboundMessage,
         session: SessionState,
         session_key: str,
-        log_extra: dict[str, str],
+        log_extra: dict[str, str | None],
         *,
         text: str,
     ) -> tuple[A2AResponse, float] | None:

@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 from gateway.core.types import InboundMessage, OutboundMessage
 
@@ -37,6 +38,10 @@ class ChannelAdapter(ABC):
     def __init__(self, *, account_id: str = "default") -> None:
         self.on_message: OnMessageCallback | None = None
         self._account_id = account_id
+        # Webhook-style adapters (WhatsApp, Google Chat) assign a FastAPI
+        # APIRouter here that ``server.create_app`` mounts. Polling/socket
+        # adapters (Telegram, Slack, Discord, Email) leave it None.
+        self.router: Any = None
 
     @property
     def name(self) -> str:

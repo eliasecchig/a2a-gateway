@@ -62,9 +62,7 @@ async def _seed_link(db_url: str, a2a_user_id: str, chat_id: str):
     try:
         store = UserLinkStore(make_session_factory(eng))
         m = await store.mint_token(a2a_user_id, "test", 600)
-        await store.upsert_link(
-            await store.consume_token(m.token), chat_id=chat_id
-        )
+        await store.upsert_link(await store.consume_token(m.token), chat_id=chat_id)
     finally:
         await eng.dispose()
 

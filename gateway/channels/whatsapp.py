@@ -166,8 +166,7 @@ class WhatsAppAdapter(ChannelAdapter):
         from urllib.parse import quote
 
         return (
-            f"https://wa.me/{self._display_phone_number}"
-            f"?text={quote('connect ' + token)}"
+            f"https://wa.me/{self._display_phone_number}?text={quote('connect ' + token)}"
         )
 
     async def start(self) -> None:

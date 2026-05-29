@@ -15,12 +15,7 @@ def captured_a2a_metadata(route: respx.Route) -> dict:
     if last is None:
         return {}
     payload = json.loads(last.request.content)
-    return (
-        payload.get("params", {})
-        .get("message", {})
-        .get("metadata", {})
-        or {}
-    )
+    return payload.get("params", {}).get("message", {}).get("metadata", {}) or {}
 
 
 def mock_a2a_success(

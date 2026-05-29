@@ -81,9 +81,7 @@ def _parse_message_ids(header_value: str) -> list[str]:
     return _MSGID_RE.findall(header_value or "")
 
 
-def _thread_root(
-    own_msg_id: str, in_reply_to: str, references: list[str]
-) -> str:
+def _thread_root(own_msg_id: str, in_reply_to: str, references: list[str]) -> str:
     if references:
         return references[0]
     if in_reply_to:
@@ -230,14 +228,15 @@ class EmailAdapter(ChannelAdapter):
         # `connect <token>` so the router's magic-prefix handler picks
         # it up on receipt. Use parseaddr so we handle full RFC 5322
         # forms like 'Display Name <agent@example.com>' correctly.
-        _, addr = email_lib.utils.parseaddr(self._from_address)
+        from email.utils import parseaddr
+
+        _, addr = parseaddr(self._from_address)
         if not addr or "@" not in addr:
             return None
         from urllib.parse import quote
 
         return (
-            f"mailto:{addr}?subject={quote('connect')}"
-            f"&body={quote('connect ' + token)}"
+            f"mailto:{addr}?subject={quote('connect')}&body={quote('connect ' + token)}"
         )
 
     async def start(self) -> None:

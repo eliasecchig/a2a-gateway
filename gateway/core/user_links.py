@@ -239,9 +239,7 @@ class UserLinkStore:
             linked_at=now,
         )
 
-    async def lookup_by_chat(
-        self, channel: str, chat_id: str
-    ) -> UserLink | None:
+    async def lookup_by_chat(self, channel: str, chat_id: str) -> UserLink | None:
         async with self._sf() as session:
             row = (
                 await session.execute(
@@ -263,9 +261,7 @@ class UserLinkStore:
             linked_at=row.linked_at,
         )
 
-    async def lookup_by_user(
-        self, channel: str, a2a_user_id: str
-    ) -> UserLink | None:
+    async def lookup_by_user(self, channel: str, a2a_user_id: str) -> UserLink | None:
         async with self._sf() as session:
             row = (
                 await session.execute(
@@ -311,15 +307,11 @@ class DbUserResolver:
     def store(self) -> UserLinkStore:
         return self._store
 
-    async def resolve_inbound(
-        self, channel: str, chat_id: str
-    ) -> ResolvedUser | None:
+    async def resolve_inbound(self, channel: str, chat_id: str) -> ResolvedUser | None:
         link = await self._store.lookup_by_chat(channel, chat_id)
         if link is None:
             return None
-        return ResolvedUser(
-            a2a_user_id=link.a2a_user_id, display_name=link.display_name
-        )
+        return ResolvedUser(a2a_user_id=link.a2a_user_id, display_name=link.display_name)
 
     async def resolve_outbound(
         self, channel: str, a2a_user_id: str

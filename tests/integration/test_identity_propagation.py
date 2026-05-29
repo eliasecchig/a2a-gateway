@@ -65,9 +65,7 @@ class _FakeLinkedResolver:
 class TestIdentityPropagation:
     @respx.mock
     async def test_single_user_mode_sends_chat_id_as_end_user(self):
-        route = respx.post(A2A_URL).mock(
-            return_value=Response(200, json=_ok_response())
-        )
+        route = respx.post(A2A_URL).mock(return_value=Response(200, json=_ok_response()))
         client = A2AClient(A2A_URL)
         router = Router(
             client,
@@ -85,9 +83,7 @@ class TestIdentityPropagation:
 
     @respx.mock
     async def test_multitenant_mode_sends_resolved_user_id(self):
-        route = respx.post(A2A_URL).mock(
-            return_value=Response(200, json=_ok_response())
-        )
+        route = respx.post(A2A_URL).mock(return_value=Response(200, json=_ok_response()))
         client = A2AClient(A2A_URL)
         router = Router(
             client,
@@ -105,9 +101,7 @@ class TestIdentityPropagation:
 
     @respx.mock
     async def test_unlinked_user_gets_enrollment_prompt_and_no_a2a_call(self):
-        route = respx.post(A2A_URL).mock(
-            return_value=Response(200, json=_ok_response())
-        )
+        route = respx.post(A2A_URL).mock(return_value=Response(200, json=_ok_response()))
         client = A2AClient(A2A_URL)
         adapter = MockAdapter()
         router = Router(
@@ -145,17 +139,24 @@ class TestIdentityPropagation:
         router.register(MockAdapter())
 
         alice = InboundMessage(
-            channel="test", sender_id="chat-1", sender_name="A",
-            text="hi", conversation_id="group-1",
+            channel="test",
+            sender_id="chat-1",
+            sender_name="A",
+            text="hi",
+            conversation_id="group-1",
         )
         bob = InboundMessage(
-            channel="test", sender_id="chat-2", sender_name="B",
-            text="hi", conversation_id="group-1",
+            channel="test",
+            sender_id="chat-2",
+            sender_name="B",
+            text="hi",
+            conversation_id="group-1",
         )
         await router._handle_inner(alice)
         await router._handle_inner(bob)
 
         # Two distinct sessions.
         from gateway.core.session import session_key_for
+
         assert session_key_for(alice) != session_key_for(bob)
         await client.close()

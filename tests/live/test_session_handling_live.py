@@ -172,7 +172,9 @@ class TestSessionHandlingLive:
             await executor.execute(ctx_mock, AsyncMock())
 
             # Push bound the context against the destination's session key.
-            assert (await router._session_store.get("test:C-push")).context_id == "ctx-from-agent"
+            assert (
+                await router._session_store.get("test:C-push")
+            ).context_id == "ctx-from-agent"
 
             # User's reply on the same conversation must carry ctx-from-agent
             # to the A2A server.

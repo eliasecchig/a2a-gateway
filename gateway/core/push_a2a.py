@@ -102,6 +102,7 @@ class GatewayPushExecutor(AgentExecutor):
             raise PushRoutingError(
                 f"missing routing target: provide {RECIPIENT_KEY!r} or {A2A_USER_ID_KEY!r}"
             )
+        recipient_id: str
         if a2a_user_id:
             base_channel = channel.partition(":")[0]
             resolved = await self._router.user_resolver.resolve_outbound(
@@ -113,7 +114,10 @@ class GatewayPushExecutor(AgentExecutor):
                 )
             recipient_id = resolved.chat_id
         else:
-            recipient_id = recipient_id_raw  # type: ignore[assignment]
+            # Guaranteed non-None: the guards above reject the case where
+            # both recipient_id_raw and a2a_user_id are absent.
+            assert recipient_id_raw is not None
+            recipient_id = recipient_id_raw
         thread_id = _optional_string(metadata, THREAD_KEY)
         conversation_id = _optional_string(metadata, CONVERSATION_KEY)
         context_id = _optional_string(metadata, CONTEXT_ID_KEY)

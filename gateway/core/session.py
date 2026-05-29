@@ -46,9 +46,7 @@ def session_key_for(msg: InboundMessage) -> str:
     # a contextId. In single-user mode IdentityResolver sets
     # a2a_user_id == sender_id, and conversation_id is typically the same
     # as sender_id for DMs, so the key reduces to the legacy form.
-    if msg.a2a_user_id and msg.a2a_user_id != (
-        msg.conversation_id or msg.sender_id
-    ):
+    if msg.a2a_user_id and msg.a2a_user_id != (msg.conversation_id or msg.sender_id):
         base_conv = msg.conversation_id or msg.sender_id
         key = f"{msg.channel}:{base_conv}#{msg.a2a_user_id}"
         if msg.thread_id:

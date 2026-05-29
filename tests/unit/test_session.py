@@ -161,6 +161,7 @@ def test_sessionstore_backcompat_alias():
     from gateway.core.session import (
         SessionStore as Alias,
     )
+
     assert Alias is InMemorySessionStore
     # Smoke: it instantiates without raising.
     inst = Alias(max_entries=5)

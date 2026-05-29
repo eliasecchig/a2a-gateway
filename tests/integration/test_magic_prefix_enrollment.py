@@ -222,7 +222,7 @@ async def test_connect_with_real_text_falls_through_to_a2a(store_and_resolver):
         "connect to the database please",
         "connect me",
         "connect ABC DEF",  # two-word "token" — not enrollment
-        "connect short",    # too short to be a real token
+        "connect short",  # too short to be a real token
     ]:
         await router._handle_inner(
             InboundMessage(
@@ -283,9 +283,7 @@ async def test_connect_prefix_is_noop_in_single_user_mode():
     adapter = MockAdapter(channel_name="slack")
     router.register(adapter)
     with respx.mock:
-        a2a_route = respx.post(A2A_URL).mock(
-            return_value=Response(200, json=_a2a_ok())
-        )
+        a2a_route = respx.post(A2A_URL).mock(return_value=Response(200, json=_a2a_ok()))
         await router._handle_inner(
             InboundMessage(
                 channel="slack",

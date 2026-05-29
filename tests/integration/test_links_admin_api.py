@@ -87,9 +87,7 @@ async def _client(app):
 async def test_mint_requires_auth(app_and_store):
     app, _ = app_and_store
     async with await _client(app) as c:
-        r = await c.post(
-            "/admin/v1/links/telegram/token", json={"a2a_user_id": "alice"}
-        )
+        r = await c.post("/admin/v1/links/telegram/token", json={"a2a_user_id": "alice"})
         assert r.status_code == 401
 
 
