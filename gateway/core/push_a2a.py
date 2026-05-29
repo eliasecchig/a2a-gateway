@@ -37,7 +37,7 @@ from a2a.types import (
     Role,
 )
 
-from gateway.core.session import session_key_from_parts
+from gateway.core.session import session_key_with_identity
 from gateway.core.types import OutboundMessage
 
 if TYPE_CHECKING:
@@ -140,10 +140,23 @@ class GatewayPushExecutor(AgentExecutor):
             conversation_id=conversation_id,
         )
         if context_id:
-            key = session_key_from_parts(
+            # Bind the context against the SAME key the inbound pipeline
+            # will compute when the user replies. Inbound resolves the
+            # sender chat_id to an a2a_user_id, so we must do the same here
+            # (the recipient_id is that chat_id). In single-user mode the
+            # resolver passes the id through unchanged.
+            base_channel = channel.partition(":")[0]
+            resolved_user = await self._router.user_resolver.resolve_inbound(
+                base_channel, recipient_id
+            )
+            resolved_user_id = (
+                resolved_user.a2a_user_id if resolved_user is not None else None
+            )
+            key = session_key_with_identity(
                 channel=channel,
                 conversation_id=conversation_id,
                 sender_id=recipient_id,
+                a2a_user_id=resolved_user_id,
                 thread_id=thread_id,
             )
             await self._router._session_store.update(key, context_id)

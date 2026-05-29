@@ -192,7 +192,7 @@ class TestGatewayPushExecutor:
         queue = AsyncMock()
         await executor.execute(_make_context(message), queue)
 
-        session = await router._session_store.get("test:C1")
+        session = await router._session_store.get("test:C1#U1")
         assert session.context_id == "ctx-from-agent"
 
     async def test_executor_without_context_id_leaves_session_fresh(self):
@@ -210,7 +210,7 @@ class TestGatewayPushExecutor:
         queue = AsyncMock()
         await executor.execute(_make_context(message), queue)
 
-        session = await router._session_store.get("test:C1")
+        session = await router._session_store.get("test:C1#U1")
         assert session.context_id is None
 
     async def test_executor_writes_context_id_with_thread_in_session_key(self):
@@ -230,8 +230,8 @@ class TestGatewayPushExecutor:
         queue = AsyncMock()
         await executor.execute(_make_context(message), queue)
 
-        threaded = await router._session_store.get("test:C1:T9")
-        parent = await router._session_store.get("test:C1")
+        threaded = await router._session_store.get("test:C1#U1:T9")
+        parent = await router._session_store.get("test:C1#U1")
         assert threaded.context_id == "ctx-thread"
         assert parent.context_id is None
 
@@ -273,7 +273,7 @@ class TestGatewayPushExecutor:
         with pytest.raises(PushRoutingError):
             await executor.execute(_make_context(message), queue)
 
-        session = await router._session_store.get("test:C1")
+        session = await router._session_store.get("test:C1#U1")
         assert session.context_id == "ctx-persist"
 
 

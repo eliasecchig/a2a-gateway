@@ -40,22 +40,38 @@ def session_key_from_parts(
     return base
 
 
-def session_key_for(msg: InboundMessage) -> str:
-    # When we have a resolved A2A user identity, namespace the session by
-    # it so two A2A users sharing a single chat (e.g. a group) never share
-    # a contextId. In single-user mode IdentityResolver sets
-    # a2a_user_id == sender_id, and conversation_id is typically the same
-    # as sender_id for DMs, so the key reduces to the legacy form.
-    if msg.a2a_user_id and msg.a2a_user_id != (msg.conversation_id or msg.sender_id):
-        base_conv = msg.conversation_id or msg.sender_id
-        key = f"{msg.channel}:{base_conv}#{msg.a2a_user_id}"
-        if msg.thread_id:
-            return f"{key}:{msg.thread_id}"
+def session_key_with_identity(
+    channel: str,
+    conversation_id: str | None,
+    sender_id: str,
+    a2a_user_id: str | None,
+    thread_id: str | None = None,
+) -> str:
+    """Identity-aware session key shared by the inbound pipeline and the
+    push executor so a context bound by push is found on the user's reply.
+
+    When a resolved ``a2a_user_id`` differs from the conversation/sender
+    key, we namespace by it (``channel:conv#user``) so two A2A users in
+    the same shared chat never collide. Otherwise we fall back to the
+    legacy ``session_key_from_parts`` form.
+    """
+    if a2a_user_id and a2a_user_id != (conversation_id or sender_id):
+        base_conv = conversation_id or sender_id
+        key = f"{channel}:{base_conv}#{a2a_user_id}"
+        if thread_id:
+            return f"{key}:{thread_id}"
         return key
     return session_key_from_parts(
+        channel, conversation_id, a2a_user_id or sender_id, thread_id
+    )
+
+
+def session_key_for(msg: InboundMessage) -> str:
+    return session_key_with_identity(
         msg.channel,
         msg.conversation_id,
-        msg.a2a_user_id or msg.sender_id,
+        msg.sender_id,
+        msg.a2a_user_id,
         msg.thread_id,
     )
 
