@@ -50,6 +50,21 @@ def test_whatsapp_returns_wame_link_when_display_number_set():
     assert "connect%20tok-abc" in link
 
 
+def test_whatsapp_normalizes_phone_number():
+    """Operators paste numbers like '+1 (415) 555-1234'; wa.me needs bare
+    digits, so the formatter strips non-digit characters."""
+    a = WhatsAppAdapter(
+        access_token="x",
+        phone_number_id="123",
+        verify_token="y",
+        app_secret="z",
+        display_phone_number="+1 (415) 555-1234",
+    )
+    link = a.enrollment_deep_link("tok-abc")
+    assert link is not None
+    assert link.startswith("https://wa.me/14155551234?text=")
+
+
 def test_email_returns_mailto():
     a = EmailAdapter(from_address="bot@example.com")
     link = a.enrollment_deep_link("tok-xyz")

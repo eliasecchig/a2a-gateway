@@ -188,28 +188,38 @@ class DbSessionStore:
 
     async def update(self, key: str, context_id: str | None) -> None:
         from sqlalchemy import update as sa_update
+        from sqlalchemy.exc import IntegrityError
 
         from gateway.core.db import sessions as sessions_tbl
         from gateway.core.db import utcnow
 
+        now = utcnow()
+        stmt = (
+            sa_update(sessions_tbl)
+            .where(sessions_tbl.c.session_key == key)
+            .values(context_id=context_id, last_activity=now)
+        )
         async with self._sf() as s:
-            # Ensure the row exists first (cheaper than a full upsert dance).
-            existing = (
-                await s.execute(
-                    sa_update(sessions_tbl)
-                    .where(sessions_tbl.c.session_key == key)
-                    .values(context_id=context_id, last_activity=utcnow())
-                )
-            ).rowcount
-            if not existing:
-                await s.execute(
-                    sessions_tbl.insert().values(
-                        session_key=key,
-                        context_id=context_id,
-                        last_activity=utcnow(),
+            if (await s.execute(stmt)).rowcount:
+                await s.commit()
+            else:
+                # Row doesn't exist yet — insert it. If a concurrent
+                # update() raced us to the INSERT, the PK constraint trips;
+                # fall back to UPDATE-ing the row it just created so neither
+                # writer fails.
+                try:
+                    await s.execute(
+                        sessions_tbl.insert().values(
+                            session_key=key,
+                            context_id=context_id,
+                            last_activity=now,
+                        )
                     )
-                )
-            await s.commit()
+                    await s.commit()
+                except IntegrityError:
+                    await s.rollback()
+                    await s.execute(stmt)
+                    await s.commit()
         self._active_count = None
 
     async def touch(self, key: str) -> None:

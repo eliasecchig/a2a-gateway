@@ -193,3 +193,47 @@ async def test_push_with_linked_user_in_multitenant_mode_delivers(tmp_path):
     finally:
         if app.state.gateway_engine is not None:
             await app.state.gateway_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_push_by_user_id_resolves_multi_account_channel(tmp_path):
+    """Links are keyed by the full adapter name ("test:acct"); push must
+    resolve against that name, not a stripped base type."""
+    from gateway.core.db import create_all, create_engine, make_session_factory
+    from gateway.core.user_links import UserLinkStore
+
+    db_url = f"sqlite+aiosqlite:///{tmp_path / 't.db'}"
+
+    seed_engine = create_engine(db_url)
+    await create_all(seed_engine)
+    seed_store = UserLinkStore(make_session_factory(seed_engine))
+    m = await seed_store.mint_token("alice", "test:acct", 600)
+    await seed_store.upsert_link(
+        await seed_store.consume_token(m.token), chat_id="chat-acct-1"
+    )
+    await seed_engine.dispose()
+
+    cfg = GatewayConfig()
+    cfg.database.url = db_url
+    cfg.multitenant.enabled = True
+    cfg.multitenant.admin_token = "x"
+
+    adapter = MockAdapter(channel_name="test", account_id="acct")
+    assert adapter.name == "test:acct"
+    app = create_app(cfg, custom_channels=[adapter])
+
+    try:
+        resp = await _post(
+            app,
+            _jsonrpc_send(
+                "hi alice",
+                **{"gateway/channel": "test:acct", "gateway/a2a_user_id": "alice"},
+            ),
+        )
+        assert resp.status_code == 200, resp.text
+        assert "result" in resp.json(), resp.json()
+        assert len(adapter.sent) == 1
+        assert adapter.sent[0].recipient_id == "chat-acct-1"
+    finally:
+        if app.state.gateway_engine is not None:
+            await app.state.gateway_engine.dispose()

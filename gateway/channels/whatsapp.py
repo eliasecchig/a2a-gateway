@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import re
 from typing import Any
 
 import httpx
@@ -161,13 +162,14 @@ class WhatsAppAdapter(ChannelAdapter):
         # router-level magic-prefix handler then consumes the token.
         # Requires display_phone_number — without it, return None and
         # callers tell the user to send `connect <token>` manually.
-        if not self._display_phone_number:
+        # wa.me wants bare digits — strip "+", spaces, dashes, etc. that
+        # operators naturally paste from the Meta console.
+        digits = re.sub(r"\D", "", self._display_phone_number)
+        if not digits:
             return None
         from urllib.parse import quote
 
-        return (
-            f"https://wa.me/{self._display_phone_number}?text={quote('connect ' + token)}"
-        )
+        return f"https://wa.me/{digits}?text={quote('connect ' + token)}"
 
     async def start(self) -> None:
         logger.info("whatsapp adapter started (webhook, account=%s)", self._account_id)

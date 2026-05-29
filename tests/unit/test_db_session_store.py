@@ -106,6 +106,76 @@ async def test_concurrent_get_for_fresh_key_does_not_race(store_factory):
     assert b.context_id is None
 
 
+async def test_concurrent_update_for_fresh_key_does_not_race(store_factory):
+    """Two parallel update() calls for the same brand-new key must both
+    succeed: the loser of the INSERT race falls back to an UPDATE instead
+    of raising IntegrityError."""
+    import asyncio
+
+    store = await store_factory()
+    await asyncio.gather(
+        store.update("brand-new", "ctx-A"),
+        store.update("brand-new", "ctx-B"),
+    )
+    # Exactly one row exists with one of the two contexts.
+    assert (await store.get("brand-new")).context_id in {"ctx-A", "ctx-B"}
+
+
+async def test_update_recovers_when_insert_loses_the_race(store_factory):
+    """Deterministically exercise the INSERT-conflict fallback in update().
+
+    Simulate the race where the row doesn't exist at UPDATE time but does
+    by INSERT time: pre-seed the row, then force update()'s first UPDATE to
+    report a miss so it enters the INSERT branch. The real INSERT then hits
+    a genuine PK conflict (IntegrityError); update() must roll back and
+    UPDATE the existing row instead of propagating the error."""
+    from sqlalchemy import Update
+
+    store = await store_factory()
+    # A row already exists for this key (the "winner" of the race).
+    await store.update("racey", "ctx-seed")
+
+    real_sf = store._sf
+
+    class _MissedResult:
+        rowcount = 0
+
+    class _RacingSession:
+        """Forces only the FIRST UPDATE to look like a miss, so the code
+        proceeds to the (conflicting) INSERT; the fallback UPDATE runs for
+        real."""
+
+        def __init__(self, inner):
+            self._inner = inner
+            self._updates = 0
+
+        async def execute(self, stmt, *args, **kwargs):
+            if isinstance(stmt, Update):
+                self._updates += 1
+                if self._updates == 1:
+                    return _MissedResult()
+            return await self._inner.execute(stmt, *args, **kwargs)
+
+        async def __aenter__(self):
+            await self._inner.__aenter__()
+            return self
+
+        async def __aexit__(self, *exc):
+            return await self._inner.__aexit__(*exc)
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    store._sf = lambda: _RacingSession(real_sf())
+    try:
+        await store.update("racey", "ctx-final")  # must NOT raise
+    finally:
+        store._sf = real_sf
+
+    # The fallback UPDATE ran on top of the existing row.
+    assert (await store.get("racey")).context_id == "ctx-final"
+
+
 async def test_in_memory_and_db_match_on_basic_contract(db_url):
     """Both stores must satisfy the same contract for the simple
     update→get→remove flow."""

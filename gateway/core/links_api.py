@@ -36,6 +36,7 @@ from pydantic import BaseModel, Field
 from gateway.core.user_links import UserLinkStore
 
 if TYPE_CHECKING:
+    from gateway.core.channel import ChannelAdapter
     from gateway.core.router import Router
 
 logger = logging.getLogger(__name__)
@@ -91,29 +92,8 @@ def build_links_router(
         dependencies=[Depends(_auth)],
     )
 
-    def _resolve_adapter(channel: str):
-        # Accept either the bare channel type ("telegram") or a
-        # multi-account name ("telegram:workspace_a"). The Router's
-        # ``channels`` dict is keyed by ``adapter.name`` which is the
-        # latter form for non-default accounts.
-        adapter = router.channels.get(channel)
-        if adapter is not None:
-            return adapter
-        # Convenience: caller passed "telegram" but only "telegram:foo"
-        # is registered. Pick the first matching one deterministically.
-        prefix = f"{channel}:"
-        for name, adapter in sorted(router.channels.items()):
-            if name == channel or name.startswith(prefix):
-                return adapter
-        return None
-
-    @fastapi_router.post(
-        "/{channel}/token",
-        response_model=MintTokenResponse,
-        status_code=status.HTTP_201_CREATED,
-    )
-    async def mint_token(channel: str, body: MintTokenRequest) -> MintTokenResponse:
-        adapter = _resolve_adapter(channel)
+    def _resolve_or_400(channel: str) -> ChannelAdapter:
+        adapter = router.resolve_adapter(channel)
         if adapter is None:
             registered = sorted(router.channels)
             raise HTTPException(
@@ -122,6 +102,15 @@ def build_links_router(
                     f"channel {channel!r} is not registered (available: {registered})"
                 ),
             )
+        return adapter
+
+    @fastapi_router.post(
+        "/{channel}/token",
+        response_model=MintTokenResponse,
+        status_code=status.HTTP_201_CREATED,
+    )
+    async def mint_token(channel: str, body: MintTokenRequest) -> MintTokenResponse:
+        adapter = _resolve_or_400(channel)
         # Use the RESOLVED adapter name (e.g. "slack:workspace_a") not
         # the user-supplied path segment ("slack"). Otherwise a
         # prefix-fallback would mint tokens whose channel is the bare
@@ -144,7 +133,10 @@ def build_links_router(
         response_model=UnlinkResponse,
     )
     async def unlink(channel: str, body: UnlinkRequest) -> UnlinkResponse:
-        removed = await store.unlink(channel=channel, a2a_user_id=body.a2a_user_id)
+        # Resolve to the same ``adapter.name`` the mint path keys links
+        # under, so unlinking "slack" removes a "slack:workspace_a" link.
+        adapter = _resolve_or_400(channel)
+        removed = await store.unlink(channel=adapter.name, a2a_user_id=body.a2a_user_id)
         return UnlinkResponse(unlinked=removed)
 
     return fastapi_router

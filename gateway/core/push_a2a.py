@@ -104,13 +104,16 @@ class GatewayPushExecutor(AgentExecutor):
             )
         recipient_id: str
         if a2a_user_id:
-            base_channel = channel.partition(":")[0]
+            # Links are keyed by the full ``adapter.name`` (e.g.
+            # "slack:workspace_a"), the same value inbound messages carry,
+            # so resolve against ``channel`` as-is rather than a stripped
+            # base type.
             resolved = await self._router.user_resolver.resolve_outbound(
-                base_channel, a2a_user_id
+                channel, a2a_user_id
             )
             if resolved is None:
                 raise PushRoutingError(
-                    f"no linked {base_channel} chat for a2a_user_id={a2a_user_id!r}"
+                    f"no linked {channel} chat for a2a_user_id={a2a_user_id!r}"
                 )
             recipient_id = resolved.chat_id
         else:
@@ -145,9 +148,8 @@ class GatewayPushExecutor(AgentExecutor):
             # sender chat_id to an a2a_user_id, so we must do the same here
             # (the recipient_id is that chat_id). In single-user mode the
             # resolver passes the id through unchanged.
-            base_channel = channel.partition(":")[0]
             resolved_user = await self._router.user_resolver.resolve_inbound(
-                base_channel, recipient_id
+                channel, recipient_id
             )
             resolved_user_id = (
                 resolved_user.a2a_user_id if resolved_user is not None else None

@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from collections import OrderedDict
 
 from gateway.core.a2a_client import A2AClient, A2AResponse, A2AStreamEvent
 from gateway.core.capabilities import AgentCapabilities, CapabilityDiscovery
@@ -107,8 +108,11 @@ class Router:
 
         self._context_injector = ChannelContextInjector()
         # Per-(channel, sender) sliding-window count of enrollment
-        # attempts; values are (window_start_monotonic, count).
-        self._enroll_buckets: dict[tuple[str, str], tuple[float, int]] = {}
+        # attempts; values are (window_start_monotonic, count). LRU-capped
+        # so a flood of distinct senders can't grow it without bound.
+        self._enroll_buckets: OrderedDict[tuple[str, str], tuple[float, int]] = (
+            OrderedDict()
+        )
 
     @property
     def user_resolver(self) -> UserResolver:
@@ -151,6 +155,24 @@ class Router:
 
         self.channels[adapter.name] = adapter
         logger.info("registered channel: %s", adapter.name)
+
+    def resolve_adapter(self, channel: str) -> ChannelAdapter | None:
+        """Map a channel argument to a registered adapter.
+
+        Accepts the exact registered name (``telegram`` or
+        ``telegram:workspace_a``) or a bare channel type that maps to a
+        single multi-account adapter (``telegram`` → ``telegram:workspace_a``).
+        This is the one place that normalizes a caller-supplied channel to
+        the ``adapter.name`` under which links and sessions are keyed.
+        """
+        adapter = self.channels.get(channel)
+        if adapter is not None:
+            return adapter
+        prefix = f"{channel}:"
+        for name, candidate in sorted(self.channels.items()):
+            if name.startswith(prefix):
+                return candidate
+        return None
 
     def _feature_enabled(self, channel_name: str, feature: str) -> bool:
         acct_features = self._account_features.get(channel_name)
@@ -209,6 +231,7 @@ class Router:
     # a bot spams ``connect <random>`` to probe for valid tokens.
     _ENROLLMENT_RATE_WINDOW_S = 60.0
     _ENROLLMENT_RATE_MAX = 5
+    _ENROLLMENT_BUCKETS_MAX = 10_000
 
     # Tokens produced by ``secrets.token_urlsafe(24)`` use only
     # [A-Za-z0-9_-]. We refuse to treat a message as enrollment unless
@@ -252,11 +275,14 @@ class Router:
         window_start, count = self._enroll_buckets.get(key, (now, 0))
         if now - window_start >= self._ENROLLMENT_RATE_WINDOW_S:
             window_start, count = now, 0
-        if count >= self._ENROLLMENT_RATE_MAX:
-            self._enroll_buckets[key] = (window_start, count)
-            return False
-        self._enroll_buckets[key] = (window_start, count + 1)
-        return True
+        allowed = count < self._ENROLLMENT_RATE_MAX
+        self._enroll_buckets[key] = (
+            (window_start, count + 1) if allowed else (window_start, count)
+        )
+        self._enroll_buckets.move_to_end(key)
+        while len(self._enroll_buckets) > self._ENROLLMENT_BUCKETS_MAX:
+            self._enroll_buckets.popitem(last=False)
+        return allowed
 
     async def _maybe_consume_enrollment(self, msg: InboundMessage) -> bool:
         """If this message looks like ``connect <token>``, consume the
