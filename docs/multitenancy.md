@@ -307,3 +307,19 @@ Background sweeps run hourly to purge expired tokens and evict
   The magic-prefix path covers the v1 use case; an OAuth-based install
   flow would add convenience but requires per-platform OAuth client
   configuration.
+
+## Live tests
+
+`tests/live/test_slack_live.py` and `tests/live/test_discord_live.py` exercise
+the multitenant path against the real platforms (skipped unless credentials are
+set):
+
+- **Slack** runs the full enrollment handshake: a user token (`SLACK_USER_TOKEN`)
+  DMs the bot `connect <token>`, then a linked message round-trips through the
+  echo agent. Requires the Slack app to subscribe to `message.im` and run in
+  Socket Mode.
+- **Discord** seeds a link and drives a synthetic inbound message into the real
+  adapter (Discord filters all bot authors, so real inbound can't be automated
+  within ToS); the A2A round-trip and the send-to-channel are real.
+
+CI runs them as the `live-slack` / `live-discord` jobs, gated on repo secrets.
