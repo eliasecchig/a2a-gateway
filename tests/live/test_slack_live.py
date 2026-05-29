@@ -1,9 +1,12 @@
-"""Real Slack round-trip: post message → gateway → echo agent → verify reply.
+"""Real Slack multitenant round-trip.
+
+Drives the full enrollment handshake (a user DM's `connect <token>` to the
+bot) then verifies a linked message round-trips with identity propagated.
 
 Requires env vars:
-  SLACK_BOT_TOKEN    — xoxb-* bot token
+  SLACK_BOT_TOKEN    — xoxb-* bot token (Socket Mode, message.im subscribed)
   SLACK_APP_TOKEN    — xapp-* for Socket Mode
-  SLACK_TEST_CHANNEL — channel ID to post test messages in
+  SLACK_USER_TOKEN   — xoxp-* user token that DMs the bot (the test "user")
 """
 
 from __future__ import annotations
@@ -14,118 +17,101 @@ import pytest
 from slack_sdk.web.async_client import AsyncWebClient
 
 from gateway.channels.slack import SlackAdapter
-from gateway.core.a2a_client import A2AClient
 from gateway.core.chunking import ChunkConfig
-from gateway.core.rate_limit import BackoffConfig
-from gateway.core.router import Router
-from tests.live.conftest import require_env
+from tests.live.conftest import build_multitenant_stack, require_env
+
+A2A_USER = "live-user"
+POLL_S = 1.0
+POLL_TRIES = 8
 
 
-def _make_stack(echo_agent: str, **router_kwargs):
-    env = require_env("SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "SLACK_TEST_CHANNEL")
-    adapter = SlackAdapter(
-        bot_token=env["SLACK_BOT_TOKEN"],
-        app_token=env["SLACK_APP_TOKEN"],
-    )
-    client = A2AClient(echo_agent)
-    router = Router(
-        client,
-        backoff_config=BackoffConfig(max_retries=0),
-        **router_kwargs,
-    )
-    router.register(adapter)
-    return adapter, client, env
+async def _dm_history(user_client: AsyncWebClient, dm_id: str) -> list[dict]:
+    resp = await user_client.conversations_history(channel=dm_id, limit=15)
+    return resp.get("messages", [])
 
 
-async def _send_and_collect(
-    api: AsyncWebClient,
-    channel: str,
-    text: str,
-    wait_s: float = 5.0,
-) -> list[dict]:
-    await api.chat_postMessage(channel=channel, text=text)
-    await asyncio.sleep(wait_s)
-    history = await api.conversations_history(channel=channel, limit=15)
-    return history.get("messages", [])
+async def _wait_for_bot_reply(
+    user_client: AsyncWebClient, dm_id: str, needle: str
+) -> str | None:
+    for _ in range(POLL_TRIES):
+        await asyncio.sleep(POLL_S)
+        for m in await _dm_history(user_client, dm_id):
+            if m.get("bot_id") and needle in m.get("text", ""):
+                return m["text"]
+    return None
 
 
 @pytest.mark.live
-class TestSlackLive:
-    async def test_full_roundtrip(self, echo_agent: str):
-        adapter, client, env = _make_stack(echo_agent)
-        channel = env["SLACK_TEST_CHANNEL"]
+class TestSlackMultitenantLive:
+    @pytest.fixture
+    async def linked(self, echo_agent: str, tmp_path):
+        """Start the multitenant stack, run the real enrollment handshake,
+        and yield (stack, user_client, dm_id) with `live-user` linked."""
+        env = require_env("SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "SLACK_USER_TOKEN")
+        adapter = SlackAdapter(
+            bot_token=env["SLACK_BOT_TOKEN"], app_token=env["SLACK_APP_TOKEN"]
+        )
+        stack = await build_multitenant_stack(
+            echo_agent, adapter, tmp_path / "slack.db", chunk_config=ChunkConfig()
+        )
+        await stack.router.start_all()
 
-        await adapter.start()
+        user_client = AsyncWebClient(token=env["SLACK_USER_TOKEN"])
+        opened = await user_client.conversations_open(users=adapter._bot_user_id)
+        dm_id = opened["channel"]["id"]
+
+        token = await stack.store.mint_token(A2A_USER, "slack", 600)
+        await user_client.chat_postMessage(channel=dm_id, text=f"connect {token.token}")
+        linked_reply = await _wait_for_bot_reply(user_client, dm_id, "Linked")
+        assert linked_reply is not None, "enrollment did not produce a Linked reply"
+
         try:
-            api = AsyncWebClient(token=env["SLACK_BOT_TOKEN"])
-            messages = await _send_and_collect(api, channel, "live-test-ping")
-            bot_replies = [
-                m for m in messages if m.get("bot_id") and "ECHO:" in m.get("text", "")
-            ]
-            assert len(bot_replies) >= 1, (
-                f"No ECHO reply found. Messages: "
-                f"{[m.get('text', '')[:60] for m in messages]}"
-            )
-            assert "live-test-ping" in bot_replies[0]["text"]
+            yield stack, user_client, dm_id
         finally:
-            await adapter.stop()
-            await client.close()
+            await stack.aclose()
 
-    async def test_file_attachment_roundtrip(self, echo_agent: str):
-        adapter, client, env = _make_stack(echo_agent)
-        channel = env["SLACK_TEST_CHANNEL"]
+    async def test_enrollment_and_round_trip(self, linked):
+        stack, user_client, dm_id = linked
+        await user_client.chat_postMessage(channel=dm_id, text="live-test-ping")
+        reply = await _wait_for_bot_reply(user_client, dm_id, "ECHO:")
+        assert reply is not None, "no ECHO reply after linking"
+        assert "live-test-ping" in reply
+        assert stack.sent_calls, "no A2A call recorded"
+        assert stack.sent_calls[-1]["end_user_id"] == A2A_USER
 
-        await adapter.start()
-        try:
-            api = AsyncWebClient(token=env["SLACK_BOT_TOKEN"])
-            messages = await _send_and_collect(
-                api, channel, "/file test-image", wait_s=8.0
-            )
-            file_msgs = [m for m in messages if m.get("bot_id") and m.get("files")]
-            assert len(file_msgs) >= 1, "No file attachment received from echo agent"
-            assert file_msgs[0]["files"][0]["name"] == "test.png"
-        finally:
-            await adapter.stop()
-            await client.close()
-
-    async def test_long_message_chunking(self, echo_agent: str):
-        adapter, client, env = _make_stack(echo_agent, chunk_config=ChunkConfig())
-        channel = env["SLACK_TEST_CHANNEL"]
-
-        await adapter.start()
-        try:
-            api = AsyncWebClient(token=env["SLACK_BOT_TOKEN"])
-            messages = await _send_and_collect(api, channel, "/long", wait_s=8.0)
-            bot_msgs = [
-                m for m in messages if m.get("bot_id") and "Section" in m.get("text", "")
-            ]
-            assert len(bot_msgs) >= 2, (
-                f"Expected chunked response (>=2 messages), got {len(bot_msgs)}"
-            )
-        finally:
-            await adapter.stop()
-            await client.close()
-
-    async def test_markdown_formatting(self, echo_agent: str):
-        adapter, client, env = _make_stack(echo_agent)
-        channel = env["SLACK_TEST_CHANNEL"]
-
-        await adapter.start()
-        try:
-            api = AsyncWebClient(token=env["SLACK_BOT_TOKEN"])
-            messages = await _send_and_collect(api, channel, "/markdown", wait_s=6.0)
-            bot_msgs = [
+    async def test_file_attachment(self, linked):
+        _stack, user_client, dm_id = linked
+        await user_client.chat_postMessage(channel=dm_id, text="/file please")
+        for _ in range(POLL_TRIES):
+            await asyncio.sleep(POLL_S)
+            files = [
                 m
-                for m in messages
-                if m.get("bot_id")
-                and ("bold" in m.get("text", "") or "hello" in m.get("text", ""))
+                for m in await _dm_history(user_client, dm_id)
+                if m.get("bot_id") and m.get("files")
             ]
-            assert len(bot_msgs) >= 1, "No markdown response found"
-            text = bot_msgs[0]["text"]
-            assert "*bold text*" in text, (
-                f"Expected Slack bold (*text*), got: {text[:200]}"
-            )
-            assert "```" in text, "Code block should be preserved"
-        finally:
-            await adapter.stop()
-            await client.close()
+            if files:
+                assert files[0]["files"][0]["name"] == "test.png"
+                return
+        pytest.fail("no file attachment delivered")
+
+    async def test_long_message_chunking(self, linked):
+        _stack, user_client, dm_id = linked
+        await user_client.chat_postMessage(channel=dm_id, text="/long")
+        for _ in range(POLL_TRIES):
+            await asyncio.sleep(POLL_S)
+            sections = [
+                m
+                for m in await _dm_history(user_client, dm_id)
+                if m.get("bot_id") and "Section" in m.get("text", "")
+            ]
+            if len(sections) >= 2:
+                return
+        pytest.fail("expected chunked response (>=2 messages)")
+
+    async def test_markdown_formatting(self, linked):
+        _stack, user_client, dm_id = linked
+        await user_client.chat_postMessage(channel=dm_id, text="/markdown")
+        text = await _wait_for_bot_reply(user_client, dm_id, "bold")
+        assert text is not None, "no markdown reply"
+        assert "*bold text*" in text
+        assert "```" in text
