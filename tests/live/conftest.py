@@ -73,7 +73,6 @@ class LiveStack:
     adapter: ChannelAdapter
     sent_calls: list[dict[str, str | bool | None]]
     engine: AsyncEngine
-    client: A2AClient
 
     async def aclose(self) -> None:
         await self.router.stop_all()  # stops adapter + closes A2A client
@@ -161,7 +160,6 @@ async def build_multitenant_stack(
         adapter=adapter,
         sent_calls=sent_calls,
         engine=engine,
-        client=client,
     )
 
 

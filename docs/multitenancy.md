@@ -322,4 +322,6 @@ set):
   adapter (Discord filters all bot authors, so real inbound can't be automated
   within ToS); the A2A round-trip and the send-to-channel are real.
 
-CI runs them as the `live-slack` / `live-discord` jobs, gated on repo secrets.
+CI runs them as the `live-slack` / `live-discord` jobs; with the platform
+secrets passed through as env vars, they run for real, and they skip cleanly
+when the secrets are unset (e.g. on forks).
