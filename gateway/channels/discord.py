@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import re
 
 import discord
 
@@ -55,12 +56,16 @@ class DiscordAdapter(ChannelAdapter):
 
             text = message.content
             is_dm = isinstance(message.channel, discord.DMChannel)
+            is_thread = isinstance(message.channel, discord.Thread)
             is_group = not is_dm
 
             is_mention = False
             if self._client.user and self._client.user.mentioned_in(message):
                 is_mention = True
-                text = text.replace(f"<@{self._client.user.id}>", "").strip()
+                text = re.sub(rf"<@!?{self._client.user.id}>", "", text).strip()
+            elif is_thread:
+                # Inside a goal thread, all human messages belong to the active context
+                is_mention = True
 
             attachments: list[Attachment] = []
             for att in message.attachments:
@@ -74,8 +79,22 @@ class DiscordAdapter(ChannelAdapter):
                 )
 
             thread_id = None
-            if isinstance(message.channel, discord.Thread):
+            conversation_id = str(message.channel.id)
+            if is_thread:
                 thread_id = str(message.channel.id)
+            elif is_group and is_mention and hasattr(message, "create_thread"):
+                try:
+                    clean_text = text.replace("\n", " ").strip()
+                    title_snippet = clean_text[:50] if clean_text else f"Task {message.id}"
+                    thread_name = f"🎯 {title_snippet}"
+                    thread = await message.create_thread(
+                        name=thread_name,
+                        auto_archive_duration=1440,
+                    )
+                    thread_id = str(thread.id)
+                    conversation_id = str(thread.id)
+                except Exception as e:
+                    logger.warning("Could not auto-create discord thread: %s", e)
 
             msg = InboundMessage(
                 channel=self.name,
@@ -83,7 +102,7 @@ class DiscordAdapter(ChannelAdapter):
                 sender_name=message.author.display_name,
                 text=text,
                 thread_id=thread_id,
-                conversation_id=str(message.channel.id),
+                conversation_id=conversation_id,
                 raw_event={
                     "message_id": message.id,
                     "channel_id": message.channel.id,

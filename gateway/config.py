@@ -242,6 +242,15 @@ class A2AAuthConfig:
     scopes: list[str] = field(default_factory=list)
 
 
+@dataclass
+class AgentTargetConfig:
+    name: str = "default"
+    url: str = ""
+    mentions: list[str] = field(default_factory=list)
+    mode: str = "push"  # "push" or "mailbox"
+    avatar_url: str = ""
+
+
 # --- Top-level config ---
 
 
@@ -254,6 +263,7 @@ class GatewayConfig:
     port: int = 8000
     public_base_url: str | None = None
 
+    agents: dict[str, AgentTargetConfig] = field(default_factory=dict)
     slack_accounts: list[SlackAccountConfig] = field(default_factory=list)
     whatsapp_accounts: list[WhatsAppAccountConfig] = field(default_factory=list)
     google_chat_accounts: list[GoogleChatAccountConfig] = field(default_factory=list)
@@ -296,6 +306,7 @@ def load_config(path: str | Path = "config.yaml") -> GatewayConfig:
         host=raw.get("host", "0.0.0.0"),
         port=raw.get("port", 8000),
         public_base_url=raw.get("public_base_url"),
+        agents=_parse_agents(raw.get("agents", {})),
         slack_accounts=_parse_accounts(SlackAccountConfig, channels.get("slack")),
         whatsapp_accounts=_parse_accounts(
             WhatsAppAccountConfig, channels.get("whatsapp")
@@ -520,3 +531,19 @@ def _parse_ack(data: dict | None) -> AckConfig | None:
         whatsapp=data.get("whatsapp", {"read_receipts": "true"}),
         google_chat=data.get("google_chat", {"emoji": "eyes"}),
     )
+
+
+def _parse_agents(raw_agents: Any) -> dict[str, AgentTargetConfig]:
+    result: dict[str, AgentTargetConfig] = {}
+    if isinstance(raw_agents, dict):
+        for name, data in raw_agents.items():
+            if isinstance(data, dict):
+                target = _build(AgentTargetConfig, {**data, "name": data.get("name", name)})
+                result[name] = target
+    elif isinstance(raw_agents, list):
+        for item in raw_agents:
+            if isinstance(item, dict):
+                name = item.get("name", "agent")
+                target = _build(AgentTargetConfig, item)
+                result[name] = target
+    return result
