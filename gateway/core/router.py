@@ -19,6 +19,7 @@ import re
 import time
 from collections import OrderedDict
 
+from gateway.config import AgentTargetConfig
 from gateway.core.a2a_client import A2AClient, A2AResponse, A2AStreamEvent
 from gateway.core.capabilities import AgentCapabilities, CapabilityDiscovery
 from gateway.core.channel import ChannelAdapter
@@ -28,6 +29,7 @@ from gateway.core.context import ChannelContextInjector
 from gateway.core.debounce import DebounceConfig, Debouncer
 from gateway.core.health import HealthMonitor
 from gateway.core.identity import IdentityResolver, UserResolver
+from gateway.core.mailbox import MailboxManager, default_mailbox_manager
 from gateway.core.markdown import get_markdown_adapter
 from gateway.core.policies import GroupPolicyChecker
 from gateway.core.rate_limit import (
@@ -71,8 +73,13 @@ class Router:
         agent_card_path: str = "/.well-known/agent-card.json",
         user_resolver: UserResolver | None = None,
         enrollment_url: str = "",
+        agents: dict[str, AgentTargetConfig] | None = None,
+        mailbox_manager: MailboxManager | None = None,
     ) -> None:
         self.a2a = a2a_client
+        self.agents: dict[str, AgentTargetConfig] = agents or {}
+        self._mailbox_manager: MailboxManager = mailbox_manager or default_mailbox_manager
+        self._agent_clients: dict[str, A2AClient] = {}
         self.channels: dict[str, ChannelAdapter] = {}
         self._user_resolver: UserResolver = user_resolver or IdentityResolver()
         self._enrollment_url = enrollment_url
@@ -429,7 +436,10 @@ class Router:
         if not await self._should_continue(msg):
             return
 
-        session_key = session_key_for(msg)
+        target_agent, client = self._resolve_target_agent(msg.text)
+        agent_name = target_agent.name if target_agent else ("default" if self.agents else None)
+        base_session_key = session_key_for(msg)
+        session_key = f"{base_session_key}@{agent_name}" if agent_name else base_session_key
         session = await self._session_store.get(session_key)
         text = self._context_injector.inject(msg.text, msg.channel, session)
         base_ch = self._base_channel(msg.channel)
@@ -763,6 +773,20 @@ class Router:
         base_ch = self._base_channel(channel)
         return self._channel_retries.get(base_ch, self._retry)
 
+    def _resolve_target_agent(self, text: str) -> tuple[AgentTargetConfig | None, A2AClient]:
+        if not self.agents or not text:
+            return None, self.a2a
+        lower_text = text.lower()
+        for name, cfg in self.agents.items():
+            candidates = [f"@{name.lower()}", name.lower()] + [m.lower() for m in cfg.mentions]
+            for candidate in candidates:
+                if candidate in lower_text:
+                    if cfg.mode == "push" and cfg.url:
+                        client = self._agent_clients.setdefault(name, A2AClient(cfg.url))
+                        return cfg, client
+                    return cfg, self.a2a
+        return None, self.a2a
+
     async def _call_a2a(
         self,
         msg: InboundMessage,
@@ -772,16 +796,57 @@ class Router:
         *,
         text: str,
     ) -> tuple[A2AResponse, float] | None:
+        target_agent, client = self._resolve_target_agent(text)
+        agent_name = target_agent.name if target_agent else ("default" if self.agents else None)
+        extra_meta = {
+            "gateway/thread_id": msg.thread_id,
+            "gateway/conversation_id": msg.conversation_id,
+            "gateway/sender_id": msg.sender_id,
+            "gateway/sender_name": msg.sender_name,
+        }
+        if agent_name:
+            extra_meta["gateway/agent"] = agent_name
+
+        # Mode: Mailbox pull-based queueing
+        if target_agent and target_agent.mode == "mailbox" and self._mailbox_manager:
+            payload = {
+                "jsonrpc": "2.0",
+                "method": "SendMessage",
+                "params": {
+                    "message": {
+                        "role": "user",
+                        "parts": [{"text": text}],
+                        "contextId": session.context_id,
+                        "metadata": {
+                            "gateway/channel": self._base_channel(msg.channel),
+                            "gateway/sender_id": msg.sender_id,
+                            "gateway/sender_name": msg.sender_name,
+                            "gateway/thread_id": msg.thread_id,
+                            "gateway/conversation_id": msg.conversation_id,
+                            "gateway/context_id": session.context_id,
+                            "gateway/agent": agent_name,
+                        }
+                    }
+                }
+            }
+            await self._mailbox_manager.enqueue(target_agent.name, payload)
+            sim_resp = A2AResponse(
+                text=f"Task assigned to @{target_agent.name} (enqueued to mailbox).",
+                context_id=session.context_id,
+            )
+            return sim_resp, 10.0
+
         retry = self._get_retry(msg.channel)
 
         async def _do_call() -> tuple[A2AResponse, float]:
             t0 = time.monotonic()
             resp = await retry.execute(
-                self.a2a.send_message,
+                client.send_message,
                 text=text,
                 context_id=session.context_id,
                 end_user_id=msg.a2a_user_id,
                 channel=self._base_channel(msg.channel),
+                extra_metadata=extra_meta,
             )
             return resp, (time.monotonic() - t0) * 1000
 

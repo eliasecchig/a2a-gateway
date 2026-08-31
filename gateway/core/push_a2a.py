@@ -55,6 +55,7 @@ THREAD_KEY = "gateway/thread_id"
 CONVERSATION_KEY = "gateway/conversation_id"
 CONTEXT_ID_KEY = "gateway/context_id"
 A2A_USER_ID_KEY = "gateway/a2a_user_id"
+AGENT_KEY = "gateway/agent"
 
 
 class PushRoutingError(Exception):
@@ -124,6 +125,7 @@ class GatewayPushExecutor(AgentExecutor):
         thread_id = _optional_string(metadata, THREAD_KEY)
         conversation_id = _optional_string(metadata, CONVERSATION_KEY)
         context_id = _optional_string(metadata, CONTEXT_ID_KEY)
+        agent_name = _optional_string(metadata, AGENT_KEY) or _optional_string(metadata, "agent")
         text = get_message_text(message)
         if not text:
             raise PushRoutingError("message has no text parts")
@@ -161,6 +163,8 @@ class GatewayPushExecutor(AgentExecutor):
                 a2a_user_id=resolved_user_id,
                 thread_id=thread_id,
             )
+            if agent_name and self._router.agents:
+                key = f"{key}@{agent_name}"
             await self._router._session_store.update(key, context_id)
         try:
             message_id = await adapter.send(outbound)

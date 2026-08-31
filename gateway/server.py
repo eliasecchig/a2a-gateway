@@ -45,6 +45,7 @@ from gateway.core.debounce import DebounceConfig
 from gateway.core.health import HealthMonitor
 from gateway.core.identity import IdentityResolver, UserResolver
 from gateway.core.policies import GroupMode, GroupPolicyChecker, GroupPolicyConfig
+from gateway.core.mailbox import mount_mailbox_routes
 from gateway.core.push_a2a import mount_push_a2a_routes
 from gateway.core.rate_limit import BackoffConfig, RateLimitConfig
 from gateway.core.router import Router
@@ -126,6 +127,7 @@ def create_app(
         app.include_router(adapter.router)
 
     mount_push_a2a_routes(app, router, public_base_url=config.public_base_url)
+    mount_mailbox_routes(app)
     _register_health_routes(app, router, health, config)
     _mount_links_admin(app, router, config)
 
@@ -211,6 +213,7 @@ def _build_router(
             config.streaming.update_interval_ms if config.streaming.enabled else None
         ),
         agent_card_path=config.a2a_agent_card_path,
+        agents=config.agents,
     )
 
 
