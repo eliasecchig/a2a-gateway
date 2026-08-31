@@ -96,7 +96,7 @@ Best for local sandboxes, firewalled environments, or CLI-driven agents that can
 * Agent acknowledges completion: `POST /v1/mailbox/{agent_id}/ack`.
 
 ### Mode 3: Model Context Protocol (MCP) Bridge
-Best for IDE-based agents (Cursor, Claude Code, JetSki, Windsurf) that consume tools rather than hosting HTTP servers.
+Best for IDE-based agents (Cursor, Claude Code, Antigravity, Windsurf) that consume tools rather than hosting HTTP servers.
 * The Gateway exposes standard MCP tools:
   * `a2a_poll_tasks`: Retrieve pending turns assigned to this agent.
   * `a2a_send_reply`: Post a task update or final reply back to the chat thread.

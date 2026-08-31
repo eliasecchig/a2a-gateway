@@ -436,7 +436,10 @@ class Router:
         if not await self._should_continue(msg):
             return
 
-        session_key = session_key_for(msg)
+        target_agent, client = self._resolve_target_agent(msg.text)
+        agent_name = target_agent.name if target_agent else ("default" if self.agents else None)
+        base_session_key = session_key_for(msg)
+        session_key = f"{base_session_key}@{agent_name}" if agent_name else base_session_key
         session = await self._session_store.get(session_key)
         text = self._context_injector.inject(msg.text, msg.channel, session)
         base_ch = self._base_channel(msg.channel)
@@ -794,6 +797,15 @@ class Router:
         text: str,
     ) -> tuple[A2AResponse, float] | None:
         target_agent, client = self._resolve_target_agent(text)
+        agent_name = target_agent.name if target_agent else ("default" if self.agents else None)
+        extra_meta = {
+            "gateway/thread_id": msg.thread_id,
+            "gateway/conversation_id": msg.conversation_id,
+            "gateway/sender_id": msg.sender_id,
+            "gateway/sender_name": msg.sender_name,
+        }
+        if agent_name:
+            extra_meta["gateway/agent"] = agent_name
 
         # Mode: Mailbox pull-based queueing
         if target_agent and target_agent.mode == "mailbox" and self._mailbox_manager:
@@ -812,6 +824,7 @@ class Router:
                             "gateway/thread_id": msg.thread_id,
                             "gateway/conversation_id": msg.conversation_id,
                             "gateway/context_id": session.context_id,
+                            "gateway/agent": agent_name,
                         }
                     }
                 }
@@ -833,6 +846,7 @@ class Router:
                 context_id=session.context_id,
                 end_user_id=msg.a2a_user_id,
                 channel=self._base_channel(msg.channel),
+                extra_metadata=extra_meta,
             )
             return resp, (time.monotonic() - t0) * 1000
 

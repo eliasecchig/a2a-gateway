@@ -173,6 +173,7 @@ class A2AClient:
         *,
         end_user_id: str | None = None,
         channel: str | None = None,
+        extra_metadata: dict[str, Any] | None = None,
     ) -> A2AResponse:
         payload = {
             "jsonrpc": "2.0",
@@ -184,6 +185,7 @@ class A2AClient:
                 task_id,
                 end_user_id=end_user_id,
                 channel=channel,
+                extra_metadata=extra_metadata,
             ),
         }
 
@@ -205,6 +207,7 @@ class A2AClient:
         *,
         end_user_id: str | None = None,
         channel: str | None = None,
+        extra_metadata: dict[str, Any] | None = None,
     ) -> AsyncIterator[A2AStreamEvent]:
         payload = {
             "jsonrpc": "2.0",
@@ -216,6 +219,7 @@ class A2AClient:
                 task_id,
                 end_user_id=end_user_id,
                 channel=channel,
+                extra_metadata=extra_metadata,
             ),
         }
 

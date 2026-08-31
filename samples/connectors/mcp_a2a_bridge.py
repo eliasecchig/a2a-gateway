@@ -2,7 +2,7 @@
 """
 MCP (Model Context Protocol) Bridge for A2A Gateway
 
-Allows any MCP-compatible coding agent (Claude Code, Cursor, Windsurf, JetSki)
+Allows any MCP-compatible coding agent (Claude Code, Cursor, Windsurf, Antigravity)
 to participate in multiplayer chat threads and receive/send A2A messages via tools.
 
 Standard stdio JSON-RPC MCP implementation.

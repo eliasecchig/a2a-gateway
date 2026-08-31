@@ -15,10 +15,10 @@
 import pytest
 from unittest.mock import AsyncMock
 from gateway.config import AgentTargetConfig
-from gateway.core.a2a_client import A2AClient
+from gateway.core.a2a_client import A2AClient, A2AResponse
 from gateway.core.mailbox import MailboxManager
 from gateway.core.router import Router
-from gateway.core.session import SessionState
+from gateway.core.session import SessionState, session_key_for
 from gateway.core.types import InboundMessage
 
 
@@ -84,3 +84,38 @@ async def test_call_a2a_enqueues_to_mailbox():
     assert len(messages) == 1
     assert messages[0]["a2a_payload"]["params"]["message"]["parts"][0]["text"] == "@reviewer please audit PR"
     assert messages[0]["a2a_payload"]["params"]["message"]["metadata"]["gateway/sender_name"] == "Alice"
+
+
+@pytest.mark.asyncio
+async def test_multi_agent_session_isolation_in_same_thread():
+    default_client = A2AClient("http://localhost:8001")
+    antigravity_client = A2AClient("http://localhost:8003")
+    antigravity_client.send_message = AsyncMock(return_value=A2AResponse(text="Antigravity done", context_id="ctx-antigravity-123"))
+    
+    agents = {
+        "antigravity": AgentTargetConfig(name="antigravity", url="http://localhost:8003", mentions=["@antigravity"]),
+        "coder": AgentTargetConfig(name="coder", url="http://localhost:8004", mentions=["@coder"]),
+    }
+    router = Router(default_client, agents=agents)
+    router._agent_clients["antigravity"] = antigravity_client
+
+    msg_antigravity = InboundMessage(
+        channel="discord",
+        sender_id="u123",
+        sender_name="Alice",
+        text="@antigravity check status",
+        conversation_id="thread-999",
+        thread_id="thread-999",
+    )
+
+    # First turn to antigravity
+    await router._handle_inner(msg_antigravity)
+    base_key = session_key_for(msg_antigravity)
+    session_antigravity = await router._session_store.get(f"{base_key}@antigravity")
+    assert session_antigravity.context_id == "ctx-antigravity-123"
+
+    # Session for coder in the same thread should still be fresh/unaffected
+    session_coder = await router._session_store.get(f"{base_key}@coder")
+    assert session_coder.context_id is None
+
+

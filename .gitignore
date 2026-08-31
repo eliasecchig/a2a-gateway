@@ -24,6 +24,7 @@ Thumbs.db
 .env.local
 config.yaml
 config.local.yaml
+local_config.yaml
 
 # Test / coverage
 .coverage

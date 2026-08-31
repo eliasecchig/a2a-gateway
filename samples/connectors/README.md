@@ -9,7 +9,7 @@ This directory contains production-ready connectors, templates, and bridges for 
 | Connector | File | Best For | Transport Mode |
 | :--- | :--- | :--- | :--- |
 | **Universal Pull Sidecar** | [`pull_agent_sidecar.py`](pull_agent_sidecar.py) | CLI agents, Pi-Mono, local sandboxes, firewalled scripts | Outbound HTTP Mailbox Poll (`GET /v1/mailbox/{id}`) |
-| **Model Context Protocol (MCP)** | [`mcp_a2a_bridge.py`](mcp_a2a_bridge.py) | IDE assistants (Claude Code, Cursor, Windsurf, JetSki) | Standard MCP stdio tools |
+| **Model Context Protocol (MCP)** | [`mcp_a2a_bridge.py`](mcp_a2a_bridge.py) | IDE assistants (Claude Code, Cursor, Windsurf, Antigravity) | Standard MCP stdio tools |
 | **Canonical Push Server** | [`fastapi_a2a_agent.py`](fastapi_a2a_agent.py) | Python frameworks (ADK, LangGraph, CrewAI, AutoGen) | Inbound HTTP POST (`/SendMessage`) |
 
 ---
@@ -34,7 +34,7 @@ python pull_agent_sidecar.py \
 
 ---
 
-## 🛠️ 2. MCP Bridge (For IDE Agents: Claude Code, Cursor, JetSki)
+## 🛠️ 2. MCP Bridge (For IDE Agents: Claude Code, Cursor, Antigravity)
 
 If you want an IDE-based coding assistant to listen to and participate in chat threads:
 
